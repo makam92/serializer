@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Serializer — Visualizer</title>
+  <style>
+    html, body { margin: 0; height: 100%; background: #000; overflow: hidden; cursor: none; }
+    #c { display: block; width: 100vw; height: 100vh; }
+    /* Brief hint on launch, fades out. */
+    #hint { position: fixed; left: 50%; bottom: 6vh; transform: translateX(-50%);
+      font: 500 20px system-ui, -apple-system, sans-serif; color: rgba(255,255,255,0.5);
+      letter-spacing: .02em; transition: opacity 1s ease 4s; pointer-events: none; }
+    #hint.gone { opacity: 0; }
+  </style>
+</head>
+<body>
+  <canvas id="c"></canvas>
+  <div id="hint">Serializer · press Esc on the Mac to stop casting</div>
+  <script type="module" src="./viz-tv.js"></script>
+</body>
+</html>

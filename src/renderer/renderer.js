@@ -51,6 +51,7 @@ const el = {
   btnAutoSync: document.getElementById('btnAutoSync'),
   btnAutoSyncUndo: document.getElementById('btnAutoSyncUndo'),
   btnViz: document.getElementById('btnVisualize'),
+  btnCastTv: document.getElementById('btnCastTv'),
   timecode: document.getElementById('timecode'),
   timecodeTotal: document.getElementById('timecodeTotal'),
   statusPill: document.getElementById('statusPill'),
@@ -1632,9 +1633,127 @@ function closeVisualizer() {
 
 function toggleVisualizer() { if (el.vizOverlay.hidden) openVisualizer(); else closeVisualizer(); }
 
+// ---- Cast the visualizer to a second display / AirPlay-extended TV ----
+// The TV window runs its own Visualizer with no audio; we capture the spectrum here
+// and stream frequency frames to it (~30 fps) so it stays in sync with the music.
+let casting = false;
+let castRaf = 0;
+let castAnalyser = null;
+let castFreq = null;
+let castCleanup = null;
+let castPoll = 0;
+let castTapKind = null;   // 'live' | 'file' | null — which source the tap is on
+let castAcquiring = false; // in-flight guard so the poll can't double-acquire
+
+/** The source the cast SHOULD be tapping right now. */
+function desiredCastKind() {
+  if (liveStream) return 'live';
+  if (mode === 'file' && currentObjectUrl) return 'file';
+  return null;
+}
+
+/** A non-invasive analyser tap for casting (independent of the local overlay). */
+async function makeCastAnalyser() {
+  if (liveStream) {
+    const ctx = new AudioContext();
+    const src = ctx.createMediaStreamSource(liveStream);
+    const an = ctx.createAnalyser();
+    src.connect(an);
+    castCleanup = () => { try { src.disconnect(); } catch {} ctx.close().catch(() => {}); };
+    castTapKind = 'live';
+    return an;
+  }
+  if (mode === 'file' && currentObjectUrl) {
+    const ref = referenceChannel();
+    const graph = ref && (ref.fileGraph || await ensureFileGraph(ref));
+    if (graph) {
+      const an = graph.ctx.createAnalyser();
+      graph.gain.connect(an);
+      castCleanup = () => { try { graph.gain.disconnect(an); } catch {} };
+      castTapKind = 'file';
+      return an;
+    }
+  }
+  castCleanup = null; castTapKind = null;
+  return null;
+}
+
+function dropCastTap() {
+  if (castCleanup) { try { castCleanup(); } catch {} castCleanup = null; }
+  castAnalyser = null; castFreq = null; castTapKind = null;
+}
+
+async function acquireCastTap() {
+  if (castAcquiring) return;
+  castAcquiring = true;
+  try {
+    dropCastTap();
+    castAnalyser = await makeCastAnalyser();
+    if (castAnalyser) {
+      castAnalyser.fftSize = 1024;
+      castAnalyser.smoothingTimeConstant = 0.7;
+      castFreq = new Uint8Array(castAnalyser.frequencyBinCount);
+    }
+  } finally { castAcquiring = false; }
+}
+
+function updateCastButton() {
+  if (!el.btnCastTv) return;
+  el.btnCastTv.classList.toggle('on', casting);
+  el.btnCastTv.title = casting ? 'Stop casting to TV' : 'Send visualizer to TV (AirPlay / second display)';
+}
+
+async function startCast() {
+  let res;
+  try { res = await window.api.castVizStart(); } catch (e) { res = { ok: false, error: e.message }; }
+  if (!res || !res.ok) { setStatus(`Couldn't open the TV window: ${(res && res.error) || 'unknown error'}`); return; }
+  casting = true;
+  updateCastButton();
+  setStatus(res.external
+    ? 'Visualizer sent to the TV — controls stay here. Press Esc (or Cast again) to stop.'
+    : 'No second display found — showing on this screen. AirPlay-extend your Apple TV (Control Center → Screen Mirroring → “Use As Separate Display”), then Cast again.');
+
+  await acquireCastTap();
+  // Re-tap when the source appears/disappears OR changes kind (e.g. cast before
+  // pressing Play, or switch File↔Live mid-cast).
+  castPoll = setInterval(() => {
+    if (!casting) return;
+    const want = desiredCastKind();
+    if (want && (!castAnalyser || castTapKind !== want)) acquireCastTap();
+    else if (!want && castAnalyser) dropCastTap();
+  }, 700);
+
+  let last = 0;
+  const tick = (ts) => {
+    if (!casting) return;
+    if (ts - last >= 32 && castAnalyser && castFreq) { // ~30 fps
+      try { castAnalyser.getByteFrequencyData(castFreq); window.api.sendVizFrame(castFreq); }
+      catch { dropCastTap(); }
+      last = ts;
+    }
+    castRaf = requestAnimationFrame(tick);
+  };
+  castRaf = requestAnimationFrame(tick);
+}
+
+function stopCast(closeWindow = true) {
+  casting = false;
+  if (castRaf) { cancelAnimationFrame(castRaf); castRaf = 0; }
+  if (castPoll) { clearInterval(castPoll); castPoll = 0; }
+  dropCastTap();
+  if (closeWindow) { try { window.api.castVizStop(); } catch {} }
+  updateCastButton();
+}
+
+function toggleCast() { if (casting) { stopCast(); setStatus('Stopped casting.'); } else startCast(); }
+
+// The TV window can be closed on its own (Esc); keep our state in sync.
+if (window.api.onCastState) window.api.onCastState((s) => { if (s && !s.casting && casting) { stopCast(false); setStatus('TV window closed.'); } });
+
 // ---- Wire up UI ----
 el.btnPick.addEventListener('click', loadFile);
 el.btnViz.addEventListener('click', toggleVisualizer);
+if (el.btnCastTv) el.btnCastTv.addEventListener('click', toggleCast);
 el.vizClose.addEventListener('click', closeVisualizer);
 document.addEventListener('keydown', (e) => {
   if (el.vizOverlay.hidden) return;

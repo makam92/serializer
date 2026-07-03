@@ -113,6 +113,8 @@ export class Visualizer {
     this.background = !!opts.background; // subtle always-on backdrop variant
     this.journey = !!opts.journey;      // cinematic forward-flight overlay
     this.ride = !!opts.ride;            // continuous generative rollercoaster
+    this.remote = !!opts.remote;        // cast/TV mode: reacts to pushed audio bytes
+    this._remoteHot = false;            // becomes true once a frame has been pushed
     this.ctx = canvas.getContext('2d', { alpha: false, desynchronized: true });
     this.noise = makeNoise2D(1337);
     this.particles = [];
@@ -192,11 +194,23 @@ export class Visualizer {
       this.analyser.fftSize = 1024;
       this.analyser.smoothingTimeConstant = 0.7;
       this.freq = new Uint8Array(this.analyser.frequencyBinCount);
+    } else if (this.remote) {
+      // Cast/TV mode: no local analyser — frequency bytes are pushed via pushFreq()
+      // from the host window. 512 bins matches the sender's fftSize of 1024.
+      this.freq = new Uint8Array(512);
     }
     this.resize();
     window.addEventListener('resize', this._onResize);
     const loop = () => { this.frame(); this.raf = requestAnimationFrame(loop); };
     this.raf = requestAnimationFrame(loop);
+  }
+
+  /** Cast/TV mode: feed frequency bytes captured by the host window. */
+  pushFreq(bytes) {
+    if (!bytes) return;
+    if (!this.freq || this.freq.length !== bytes.length) this.freq = new Uint8Array(bytes.length);
+    this.freq.set(bytes);
+    this._remoteHot = true;
   }
 
   stop() {
@@ -301,8 +315,8 @@ export class Visualizer {
   _analyze() {
     this.beatThisFrame = false;
     let bass; let mid; let treble; let centroid; let flux = 0;
-    if (this.analyser) {
-      this.analyser.getByteFrequencyData(this.freq);
+    if (this.analyser || (this.remote && this._remoteHot)) {
+      if (this.analyser) this.analyser.getByteFrequencyData(this.freq);
       const f = this.freq; const N = f.length;
       const band = (a, b) => { let s = 0; const hi = Math.min(b, N); for (let i = a; i < hi; i++) s += f[i]; return s / ((hi - a) * 255); };
       bass = band(1, 8); mid = band(10, 40); treble = band(50, 150);

@@ -1,8 +1,11 @@
 'use strict';
 
-const { app, BrowserWindow, ipcMain, dialog, session } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, session, screen } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
+
+/** @type {BrowserWindow | null} Fullscreen visualizer window on a second display / TV. */
+let vizWindow = null;
 
 // Paths the user actually chose via the native picker — the only files the
 // renderer is allowed to read back. Prevents a compromised/injected renderer from
@@ -78,6 +81,8 @@ function createWindow() {
   mainWindow.on('close', stopStreamingToDevices);
 
   mainWindow.on('closed', () => {
+    if (vizWindow && !vizWindow.isDestroyed()) vizWindow.destroy();
+    vizWindow = null;
     mainWindow = null;
   });
 }
@@ -227,6 +232,65 @@ ipcMain.on('airplay:pcm', (_e, buf) => {
   try { if (ArrayBuffer.isView(buf) || buf instanceof ArrayBuffer) airplayCaster.writePcm(Buffer.from(buf)); } catch {}
 });
 
+// ---- Visualizer casting to a second display / AirPlay-extended TV ----
+function notifyCastState(casting) {
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('viz:cast-state', { casting });
+}
+
+ipcMain.handle('viz:displays', () => {
+  const primaryId = screen.getPrimaryDisplay().id;
+  return screen.getAllDisplays().map((d) => ({
+    id: d.id, label: d.label || `Display ${d.id}`,
+    primary: d.id === primaryId, width: d.size.width, height: d.size.height,
+  }));
+});
+
+ipcMain.handle('viz:cast-start', (_e, displayId) => {
+  try {
+    const displays = screen.getAllDisplays();
+    const primaryId = screen.getPrimaryDisplay().id;
+    const target = displays.find((d) => d.id === displayId)
+      || displays.find((d) => d.id !== primaryId) // first external (the TV)
+      || screen.getPrimaryDisplay();              // fallback: same screen (single-display)
+    if (vizWindow && !vizWindow.isDestroyed()) { const old = vizWindow; vizWindow = null; old.removeAllListeners('closed'); old.destroy(); }
+    const b = target.bounds;
+    const win = new BrowserWindow({
+      x: b.x, y: b.y, width: b.width, height: b.height,
+      fullscreen: true, frame: false, backgroundColor: '#000000', show: false,
+      webPreferences: {
+        preload: path.join(__dirname, 'preload.js'),
+        contextIsolation: true, nodeIntegration: false, sandbox: false,
+      },
+    });
+    vizWindow = win;
+    win.loadFile(path.join(__dirname, 'renderer', 'viz-tv.html'));
+    win.once('ready-to-show', () => { if (!win.isDestroyed()) win.show(); });
+    win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    win.webContents.on('will-navigate', (e) => e.preventDefault());
+    // Esc on the TV window closes the cast.
+    win.webContents.on('before-input-event', (e, input) => {
+      if (input.type === 'keyDown' && input.key === 'Escape' && !win.isDestroyed()) win.close();
+    });
+    win.on('closed', () => { if (vizWindow === win) { vizWindow = null; notifyCastState(false); } });
+    return { ok: true, display: target.id, external: target.id !== primaryId };
+  } catch (e) { return { ok: false, error: e.message }; }
+});
+
+ipcMain.handle('viz:cast-stop', () => {
+  if (vizWindow && !vizWindow.isDestroyed()) vizWindow.close();
+  vizWindow = null;
+  return { ok: true };
+});
+
+// Spectrum frames from the host renderer → forward to the visualizer window.
+ipcMain.on('viz:frame', (_e, bytes) => {
+  try {
+    if (vizWindow && !vizWindow.isDestroyed() && (ArrayBuffer.isView(bytes) || bytes instanceof ArrayBuffer)) {
+      vizWindow.webContents.send('viz:frame', bytes);
+    }
+  } catch {}
+});
+
 if (gotSingleInstanceLock) app.whenReady().then(async () => {
   configureMediaPermissions();
   createWindow();
@@ -247,6 +311,7 @@ if (gotSingleInstanceLock) app.whenReady().then(async () => {
 // On full quit, stop the broadcasts and tear down the stream server.
 app.on('before-quit', () => {
   stopStreamingToDevices();
+  try { if (vizWindow && !vizWindow.isDestroyed()) vizWindow.destroy(); vizWindow = null; } catch {}
   try { if (streamServer) { streamServer.stop(); streamServer = null; } } catch {}
 });
 

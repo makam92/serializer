@@ -59,6 +59,28 @@ contextBridge.exposeInMainWorld('api', {
   /** Send the on-screen PIN for a receiver that requires pairing. */
   airplaySendPasscode: (key, passcode) => ipcRenderer.invoke('airplay:passcode', { key, passcode }),
 
+  // ---- Visualizer casting (to a second display / AirPlay-extended TV) ----
+  /** List connected displays: [{ id, label, primary, width, height }]. */
+  listDisplays: () => ipcRenderer.invoke('viz:displays'),
+  /** Open the fullscreen visualizer window on the given display (or the first external). */
+  castVizStart: (displayId) => ipcRenderer.invoke('viz:cast-start', displayId),
+  /** Close the visualizer window. */
+  castVizStop: () => ipcRenderer.invoke('viz:cast-stop'),
+  /** Push a spectrum frame (Uint8Array) to the visualizer window. */
+  sendVizFrame: (bytes) => ipcRenderer.send('viz:frame', bytes),
+  /** (TV window) receive spectrum frames. Returns an unsubscribe fn. */
+  onVizFrame: (cb) => {
+    const handler = (_e, bytes) => cb(bytes);
+    ipcRenderer.on('viz:frame', handler);
+    return () => ipcRenderer.removeListener('viz:frame', handler);
+  },
+  /** (host window) learn when the cast window closes. Returns an unsubscribe fn. */
+  onCastState: (cb) => {
+    const handler = (_e, state) => cb(state);
+    ipcRenderer.on('viz:cast-state', handler);
+    return () => ipcRenderer.removeListener('viz:cast-state', handler);
+  },
+
   /**
    * Listen for AirPlay device status updates (ready / playing / stopped /
    * need_password / pair_failed / pair_success / error).

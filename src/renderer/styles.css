@@ -916,3 +916,10 @@ input[type="range"].mini.detent::-webkit-slider-thumb { background: var(--thumb,
 .queue-item:hover { background: #23272e; color: #e6e8eb; }
 .queue-item.current { background: rgba(70, 208, 198, 0.12); color: #d7f5f1; }
 .queue-item.current::before { color: #7fe3da; }
+
+/* ---- Cast-to-TV header button ---- */
+.hbtn-cast { background: transparent; border: 1px solid rgba(255, 255, 255, 0.12); color: #9aa1ab; }
+.hbtn-cast:hover { border-color: rgba(70, 208, 198, 0.5); color: var(--cyan-text); }
+.hbtn-cast .ico-tv { font-size: 12px; line-height: 1; }
+.hbtn-cast.on { background: rgba(70, 208, 198, 0.16); border-color: rgba(70, 208, 198, 0.55); color: #7fe3da; }
+.hbtn-cast.on::after { content: ''; width: 6px; height: 6px; border-radius: 50%; background: #46d0c6; box-shadow: 0 0 6px #46d0c6; }
