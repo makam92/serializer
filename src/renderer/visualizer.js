@@ -765,17 +765,23 @@ export class Visualizer {
     const nextId = follow[acts[cur].id];
     if (nextId) { const fi = acts.findIndex((a) => a.id === nextId); if (fi >= 0 && fi !== cur && Math.random() < 0.72) return fi; }
     const e = Math.max(0, Math.min(1, this.rideIntensity * 1.7)); // smoothed song energy 0..1
-    let best = (cur + 1) % acts.length; let bestW = -1;
+    const weights = []; let sum = 0;
     for (let i = 0; i < acts.length; i++) {
-      if (i === cur) continue;
+      if (i === cur) { weights.push(0); continue; }
       const ai = ACT_ENERGY[acts[i].id] == null ? 0.5 : ACT_ENERGY[acts[i].id];
-      let w = Math.exp(-((ai - e) * (ai - e)) / 0.16);      // prefer energy-matched worlds
+      // Energy match with a floor, then ROULETTE-select below (proportional to
+      // weight) rather than argmax — so EVERY act keeps a real chance to appear,
+      // just rarer when it doesn't fit the music. Showpieces (black hole, supernova)
+      // aren't fully gated behind loud passages any more.
+      let w = 0.4 + 0.6 * Math.exp(-((ai - e) * (ai - e)) / 0.16);
       const seen = hist.lastIndexOf(i);
-      if (seen >= 0) w *= 1 - 0.85 / (hist.length - seen);  // penalize recently-played
-      w *= 0.6 + Math.random() * 0.8;                       // jitter — never deterministic
-      if (w > bestW) { bestW = w; best = i; }
+      if (seen >= 0) w *= 1 - 0.85 / (hist.length - seen);  // damp recent repeats
+      weights.push(w); sum += w;
     }
-    return best;
+    if (sum <= 0) return (cur + 1) % acts.length;
+    let r = Math.random() * sum;
+    for (let i = 0; i < acts.length; i++) { r -= weights[i]; if (r <= 0) return i; }
+    return (cur + 1) % acts.length;
   }
 
   /** Advance the generative track: winding curvature, banking, speed, act timeline. */
