@@ -94,6 +94,16 @@ const ACT_ENERGY = {
   tesseract: 0.8, mandala: 0.6, prism: 0.55,
 };
 
+// The ride is a journey: you CRUISE through 'travel' acts, ARRIVE at 'object'
+// showpieces (decelerate, zoom in, hold + slowly orbit, then surge past), and DRIFT
+// through 'ambient' atmospheres (slow down, gentle sway, no zoom — they fill-screen).
+const ACT_KIND = {
+  starcruise: 'travel', wormtransit: 'travel', tunnel: 'travel', terrain: 'travel', city: 'travel', space: 'travel',
+  blackhole: 'object', tesseract: 'object', mandala: 'object', prism: 'object', galaxy: 'object', pulsar: 'object', supernova: 'object', wormhole: 'object',
+  nebula: 'ambient', forest: 'ambient', rainy: 'ambient', aurora: 'ambient',
+};
+const actKindOf = (id) => ACT_KIND[id] || 'object';
+
 // Critically-damped smoothing — eases a value toward a target with no overshoot.
 // Returns [newX, newV]. tau = approx time (s) to cover ~63% of the distance.
 function smoothDamp(x, v, g, tau, dt) {
@@ -196,6 +206,10 @@ export class Visualizer {
     this.rideRings = [];
     this.rideIntensity = 0;
     this._lastRideDrop = -9999;
+    // Journey pacing (travel → arrive → depart) + arrival camera.
+    this.actKind = 'travel'; this.actPhase = 'travel'; this._departed = false; this.orbitR = 0.02;
+    this.camZoom = 1; this.vcamZoom = 0; this.orbitAmt = 0; this.orbitPhase = 0;
+    this.camX = 0; this.camY = 0; this.camRot = 0; this.camScale = 1;
     if (this.ride) {
       this.sprites = this.actObj.colors.map((c) => makeGlowSprite(c[0], c[1], c[2]));
     }
@@ -764,10 +778,17 @@ export class Visualizer {
     this.sprites = this.actObj.colors.map((c) => makeGlowSprite(c[0], c[1], c[2]));
     this.actT = 0;
     this.actBlend = warp ? 0 : 1;
-    this.actDur = 20 + Math.random() * 14;
+    // Journey pacing for the new act.
+    this.actKind = actKindOf(this.actObj.id);
+    this.actPhase = this.actKind === 'travel' ? 'travel' : 'approach';
+    this._departed = false;
+    this.orbitR = this.actKind === 'object' ? 0.05 : 0.012;
+    this.actDur = (this.actKind === 'travel' ? 18 : 24) + Math.random() * 10;
+    // NB: camZoom / orbitAmt are NOT hard-reset here — they ease toward the new act's
+    // targets so the cross-fade is a smooth dissolve, not a pop.
     const h = this._actHist || (this._actHist = []);
     h.push(this.actIdx); if (h.length > 4) h.shift();
-    if (warp) { this.rideSurge += 0.6; this.rideFlash = Math.max(this.rideFlash, 0.3); }
+    if (warp) this.rideSurge += 0.14; // a gentle forward ease, no flash/burst
   }
 
   /** Which tour best fits the music right now (Cosmos = techno / high BPM). Sticks
@@ -797,7 +818,6 @@ export class Visualizer {
   cycleTour(dir) {
     this.autoTour = false;
     this._setTour(this.tourIdx + dir, true);
-    this.rideFlash = Math.max(this.rideFlash, 0.4);
   }
 
   /** The tours available for the picker: [{ id, name, genre, current }]. */
@@ -810,7 +830,7 @@ export class Visualizer {
     const idx = TOURS.findIndex((t) => t.id === id);
     if (idx < 0) return;
     this.autoTour = false;
-    if (idx !== this.tourIdx) { this._setTour(idx, true); this.rideFlash = Math.max(this.rideFlash, 0.4); }
+    if (idx !== this.tourIdx) this._setTour(idx, true);
   }
 
   /** Let the ride auto-pick the tour from the music's tempo. */
@@ -827,6 +847,7 @@ export class Visualizer {
     const nextId = follow[acts[cur].id];
     if (nextId) { const fi = acts.findIndex((a) => a.id === nextId); if (fi >= 0 && fi !== cur && Math.random() < 0.72) return fi; }
     const e = Math.max(0, Math.min(1, this.rideIntensity * 1.7)); // smoothed song energy 0..1
+    const curTravel = actKindOf(acts[cur].id) === 'travel';
     const weights = []; let sum = 0;
     for (let i = 0; i < acts.length; i++) {
       if (i === cur) { weights.push(0); continue; }
@@ -838,6 +859,8 @@ export class Visualizer {
       let w = 0.4 + 0.6 * Math.exp(-((ai - e) * (ai - e)) / 0.16);
       const seen = hist.lastIndexOf(i);
       if (seen >= 0) w *= 1 - 0.85 / (hist.length - seen);  // damp recent repeats
+      // Alternate travel ↔ destination so the ride has a "cruise then arrive" rhythm.
+      if ((actKindOf(acts[i].id) === 'travel') !== curTravel) w *= 1.9;
       weights.push(w); sum += w;
     }
     if (sum <= 0) return (cur + 1) % acts.length;
@@ -855,9 +878,9 @@ export class Visualizer {
     const now = this._now();
     if (this.beatThisFrame && this.kick > 0.82 && a.energy > 0.45 && this.beatConf > 0.42 && now - this._lastRideDrop > 2600) {
       this._lastRideDrop = now;
-      this.rideSurge += 0.55;
+      this.rideSurge += 0.4;
       this.bendYDrop = 0.7;
-      this.rideFlash = Math.max(this.rideFlash, Math.min(0.5, 0.3 + a.energy * 0.4));
+      this.rideFlash = Math.max(this.rideFlash, Math.min(0.2, 0.1 + a.energy * 0.2));
       if (this.rideRings.length < 12) this.rideRings.push({ z: RIDE.ZFOG, life: 1 });
       // Big drop once we've settled into a world → warp to a fresh act ON the beat
       // (musical structure, like a real cut), rate-limited so it can't strobe scenes.
@@ -867,14 +890,44 @@ export class Visualizer {
       }
     }
     this.rideSurge *= 0.94; this.bendYDrop *= 0.92;
-    const tspeed = 0.16 * (0.6 + a.energy * 1.8) * tempoF + this.rideSurge;
+
+    // ---- Journey phase: cruise through travel acts; on destinations decelerate
+    //      (approach), hold + orbit, then surge past (depart). Modulates speed, how
+    //      much the track winds/banks, and the arrival camera zoom/orbit. ----
+    const APP = 3.5; const DEP = 2.2;
+    if (this.actKind === 'travel') this.actPhase = 'travel';
+    else if (this.actT < APP) this.actPhase = 'approach';
+    else if (this.actT < this.actDur - DEP) this.actPhase = 'hold';
+    else this.actPhase = 'depart';
+    let speedMul = 1; let curveMul = 1; let zoomTarget = 1; let orbitTarget = 0;
+    if (this.actKind !== 'travel') {
+      const isObj = this.actKind === 'object';
+      if (this.actPhase === 'approach') { const p = Math.min(1, this.actT / APP); speedMul = 1 - 0.62 * p; curveMul = 1 - 0.78 * p; if (isObj) zoomTarget = 0.62 + 0.38 * p; }
+      else if (this.actPhase === 'hold') { speedMul = 0.32; curveMul = 0.16; orbitTarget = 1; }
+      else { const p = Math.min(1, (this.actT - (this.actDur - DEP)) / DEP); speedMul = 0.32 + 1.0 * p; curveMul = 0.16 + 0.84 * p; if (isObj) zoomTarget = 1 + 0.4 * p; orbitTarget = 1 - p; }
+    }
+    if (this.actPhase === 'depart' && !this._departed) { this._departed = true; this.rideSurge += 0.14; }
+    // Arrival camera (zoom toward object destinations + a slow orbital drift on hold).
+    [this.camZoom, this.vcamZoom] = smoothDamp(this.camZoom, this.vcamZoom, zoomTarget, 0.55, dt);
+    this.orbitAmt += (orbitTarget - this.orbitAmt) * Math.min(1, dt * 2);
+    this.orbitPhase += dt * 0.32;   // slow + graceful
+    const oR = Math.min(this.W, this.H) * this.orbitR * this.orbitAmt;
+    const op = this.orbitPhase;
+    // Incommensurate frequencies → a never-repeating cinematic drift around the object.
+    this.camX = (Math.cos(op) * 0.8 + Math.cos(op * 0.53 + 1.2) * 0.3) * oR;
+    this.camY = (Math.sin(op * 0.9) * 0.6 + Math.sin(op * 0.37) * 0.28) * oR;
+    this.camRot = (Math.sin(op * 0.5) * 0.06 + Math.sin(op * 0.23) * 0.03) * this.orbitAmt;
+    this.camScale = this.camZoom * (1 + 0.05 * this.orbitAmt * Math.sin(op * 0.31));
+
+    const tspeed = 0.16 * (0.6 + a.energy * 1.8) * tempoF * speedMul + this.rideSurge;
     [this.rideSpeed, this.vrideSpeed] = smoothDamp(this.rideSpeed, this.vrideSpeed, Math.min(1.7, tspeed), 0.5, dt);
     this.rideS += this.rideSpeed * dt60 * 0.5;
 
-    // Generative winding path from layered noise of distance travelled.
+    // Generative winding path from layered noise of distance travelled (straightens
+    // as you arrive at a destination, so the track reads as "coming to rest").
     const s = this.rideS;
-    this.bendXT = this.noise(s * 0.018, 3.1) * 0.8 + this.noise(s * 0.05, 9.7) * 0.3;
-    this.bendYT = this.noise(s * 0.02, 17.4) * 0.5 + this.bendYDrop;
+    this.bendXT = (this.noise(s * 0.018, 3.1) * 0.8 + this.noise(s * 0.05, 9.7) * 0.3) * curveMul;
+    this.bendYT = this.noise(s * 0.02, 17.4) * 0.5 * curveMul + this.bendYDrop;
     [this.bendX, this.vbendX] = smoothDamp(this.bendX, this.vbendX, this.bendXT, 0.7, dt);
     [this.bendY, this.vbendY] = smoothDamp(this.bendY, this.vbendY, this.bendYT, 0.8, dt);
 
@@ -888,7 +941,7 @@ export class Visualizer {
 
     // Act timeline (auto-advance once the cross-fade has settled).
     this.actT += dt; this._tourTime += dt;
-    if (this.actBlend < 1) this.actBlend = Math.min(1, this.actBlend + dt / 1.4);
+    if (this.actBlend < 1) this.actBlend = Math.min(1, this.actBlend + dt / 2.6); // slow, smooth dissolve
     if (this.actT > this.actDur && this.actBlend >= 1) {
       // Auto-pick the tour by tempo (with a dwell so it doesn't thrash), else just
       // advance to the next act within the current tour.
@@ -944,18 +997,27 @@ export class Visualizer {
       center: (z) => project(0, 0, z), project,
     });
 
-    // Draw the world (cross-fade the outgoing act during a warp).
+    // Draw the world (cross-fade the outgoing act during a warp). The arrival camera
+    // (zoom toward object destinations + orbital drift on hold) transforms ONLY the
+    // act — the dust/rings below stay in screen space as the ride's own layer.
+    const cz = this.camScale || 1; const cxo = this.camX || 0; const cyo = this.camY || 0; const cro = this.camRot || 0;
+    const needCam = cz !== 1 || cxo !== 0 || cyo !== 0 || cro !== 0;
+    if (needCam) { ctx.save(); ctx.translate(cx + cxo, cy + cyo); ctx.rotate(cro); ctx.scale(cz, cz); ctx.translate(-cx, -cy); }
     if (prev && blend < 1) prev.draw(mkR(prev, 1 - blend));
     cur.draw(mkR(cur, blend >= 1 ? 1 : blend));
+    if (needCam) ctx.restore();
 
     // Sound rings rushing toward the camera along the track.
+    // On an object destination, fade the streaming dust + sound rings as you settle
+    // into the orbit — so it reads as a calm orbit of the showpiece, not a tunnel.
+    const dustFade = this.actKind === 'object' ? 1 - this.orbitAmt * 0.85 : 1;
     ctx.globalCompositeOperation = 'lighter';
     for (let i = this.rideRings.length - 1; i >= 0; i--) {
       const rg = this.rideRings[i];
       rg.z -= this.rideSpeed * dt60 * 1.1; rg.life -= 0.012;
       if (rg.z < RIDE.ZN || rg.life <= 0) { this.rideRings.splice(i, 1); continue; }
       const c = project(0, 0, rg.z); const rad = 0.34 * c[2];
-      ctx.strokeStyle = `hsla(${cur.hue},90%,68%,${(rg.life * 0.4).toFixed(3)})`;
+      ctx.strokeStyle = `hsla(${cur.hue},90%,68%,${(rg.life * 0.4 * dustFade).toFixed(3)})`;
       ctx.lineWidth = 1.4 + 2 * (1 - Math.min(1, rg.z / RIDE.ZFOG));
       ctx.beginPath(); ctx.ellipse(c[0], c[1], rad, rad * 0.9, this.rideRoll, 0, 6.2832); ctx.stroke();
     }
@@ -972,44 +1034,17 @@ export class Visualizer {
       if (size > 3.5) size = 3.5;
       if (pr[0] < -size || pr[0] > W + size || pr[1] < -size || pr[1] > H + size) continue;
       const fog = Math.max(0, Math.min(1, (RIDE.ZF - p.z) / (RIDE.ZF - RIDE.ZFOG)));
-      const pa = Math.min(0.92, fog * Math.min(1, inv * 0.4)) * 0.85;
+      const pa = Math.min(0.92, fog * Math.min(1, inv * 0.4)) * 0.85 * dustFade;
+      if (pa <= 0.004) continue;
       ctx.globalAlpha = pa;
       ctx.drawImage(this.sprites[p.sprite], pr[0] - size / 2, pr[1] - size / 2, size, size);
-      // During a warp the dust stretches into hyperspace streaks past the camera.
-      if (blend < 1) {
-        const s2 = (1 - blend) * 0.6;
-        ctx.strokeStyle = `hsla(${cur.hue},85%,64%,${(pa * 0.4).toFixed(3)})`;
-        ctx.lineWidth = Math.max(0.6, size * 0.45);
-        ctx.beginPath(); ctx.moveTo(pr[0], pr[1]);
-        ctx.lineTo(pr[0] + (pr[0] - cx) * s2, pr[1] + (pr[1] - cy) * s2); ctx.stroke();
-      }
     }
     ctx.globalAlpha = 1;
 
-    // Hyperspace jump — a radial star-streak burst that ties every act transition
-    // together into one journey (strongest at the cut, eases out as the new world
-    // streams in). Shared across all acts, so every transition feels like a warp.
-    if (this.actBlend < 1) {
-      const jump = 1 - this.actBlend;
-      const mr = Math.hypot(W, H) * 0.6;
-      ctx.globalCompositeOperation = 'lighter';
-      for (let i = 0; i < 200; i++) {
-        const ang = i * 2.399963 + this.rideS * 0.02;
-        const ph = (this.rideS * 0.06 + (i * 0.61803) % 1) % 1;
-        const r = Math.pow(ph, 1.6) * mr;
-        const dx = Math.cos(ang); const dy = Math.sin(ang);
-        const len = (14 + r * 0.18) * jump;
-        const bri = jump * 0.45 * Math.min(1, (1 - ph) * 3) * Math.min(1, ph * 6);
-        if (bri <= 0.02) continue;
-        ctx.strokeStyle = `hsla(208,30%,94%,${bri.toFixed(3)})`;
-        ctx.lineWidth = 0.7 + jump * 1.3;
-        ctx.beginPath(); ctx.moveTo(cx + dx * r, cy + dy * r);
-        ctx.lineTo(cx + dx * (r + len), cy + dy * (r + len)); ctx.stroke();
-      }
-      ctx.globalCompositeOperation = 'source-over';
-    }
+    // (Transitions are a smooth cross-dissolve now — the act cross-fade + a gentle
+    // speed ease. No hyperspace-streak burst or white flash on scene changes.)
 
-    // Warp / drop bloom.
+    // Drop bloom (a soft, gentle musical flash — no longer a scene-change strobe).
     if (this.rideFlash > 0.01) {
       ctx.globalCompositeOperation = 'lighter';
       ctx.fillStyle = `rgba(255,255,255,${Math.min(0.28, this.rideFlash * 0.32)})`;
