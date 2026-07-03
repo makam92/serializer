@@ -1149,13 +1149,24 @@ async function pickMicDeviceId() {
   return (real || inputs[0] || {}).deviceId || '';
 }
 
-/** Cross-correlate a recording against the chirp; return arrival lag in seconds. */
+/**
+ * Cross-correlate a recording against the chirp. Returns { lagSec, conf }.
+ *  - NORMALIZED correlation (÷ local RMS) so a loud reflection can't win on energy
+ *    alone — only waveform SHAPE match counts (robust to level variation).
+ *  - Picks the FIRST strong peak (≥72% of the max = the direct-path arrival), so a
+ *    louder late reflection can't pull the estimate late in a reverberant room.
+ *  - conf = how far the peak stands out above the best competing sidelobe. ~0 means
+ *    no clean arrival (speaker never emitted / mic too far) → caller should skip it.
+ *    Empirically: clean ~0.8, heavy reverb ~0.48, pure-noise failure ~0.005.
+ */
 function correlateLagSec(recorded, recRate, maxLagSec) {
   const DOWN = 4;                    // decimate to speed up the correlation
   const rate = recRate / DOWN;
   const tn = Math.floor(rate * CHIRP_SEC);
   const tmpl = new Float32Array(tn);
   fillChirp(tmpl, rate, CHIRP_SEC);
+  let te = 0; for (let j = 0; j < tn; j++) te += tmpl[j] * tmpl[j];
+  te = Math.sqrt(te) || 1;           // template energy (for normalization)
   const rn = Math.floor(recorded.length / DOWN);
   const rec = new Float32Array(rn);
   for (let i = 0; i < rn; i++) {
@@ -1163,13 +1174,21 @@ function correlateLagSec(recorded, recRate, maxLagSec) {
     rec[i] = s / DOWN;
   }
   const maxLag = Math.min(rn - tn, Math.floor(rate * maxLagSec));
-  let bestLag = 0; let best = -Infinity;
+  if (maxLag <= 0) return { lagSec: 0, conf: 0 };
+  const corr = new Float32Array(maxLag);
+  let peak = 0; let peakLag = 0;
   for (let lag = 0; lag < maxLag; lag++) {
-    let sum = 0;
-    for (let j = 0; j < tn; j++) sum += tmpl[j] * rec[lag + j];
-    if (sum > best) { best = sum; bestLag = lag; }
+    let dot = 0; let re = 0;
+    for (let j = 0; j < tn; j++) { const rv = rec[lag + j]; dot += tmpl[j] * rv; re += rv * rv; }
+    const nc = dot / (te * (Math.sqrt(re) || 1));   // normalized correlation, -1..1
+    corr[lag] = nc;
+    if (nc > peak) { peak = nc; peakLag = lag; }
   }
-  return bestLag / rate;
+  let onsetLag = peakLag;            // first arrival = earliest lag reaching 72% of peak
+  for (let lag = 0; lag <= peakLag; lag++) { if (corr[lag] >= 0.72 * peak) { onsetLag = lag; break; } }
+  let side = 0;                      // strongest sidelobe outside the main lobe
+  for (let lag = 0; lag < maxLag; lag++) { if (Math.abs(lag - peakLag) > tn && corr[lag] > side) side = corr[lag]; }
+  return { lagSec: onsetLag / rate, conf: Math.max(0, peak - side) };
 }
 
 /**
@@ -1198,7 +1217,9 @@ async function recordAndMeasure(micStream, recSec, onStart) {
   const recRate = recCtx.sampleRate;
   try { proc.disconnect(); micSrc.disconnect(); sink.disconnect(); } catch {}
   recCtx.close().catch(() => {});
-  return total ? correlateLagSec(rec, recRate, recSec - CHIRP_SEC - 0.1) : 0;
+  if (!total) return { lat: 0, conf: 0 };
+  const { lagSec, conf } = correlateLagSec(rec, recRate, recSec - CHIRP_SEC - 0.1);
+  return { lat: lagSec, conf };
 }
 
 /**
@@ -1224,12 +1245,12 @@ async function measureLocalLatencySec(ch, micStream) {
   data.set(chirp, warmN);
 
   await playCtx.resume();
-  const lag = await recordAndMeasure(micStream, LOCAL_REC_SEC, () => {
+  const { lat, conf } = await recordAndMeasure(micStream, LOCAL_REC_SEC, () => {
     const src = playCtx.createBufferSource();
     src.buffer = buf; src.connect(playCtx.destination); src.start();
   });
   playCtx.close().catch(() => {});
-  return Math.max(0, lag - WARMUP_SEC); // chirp sits WARMUP_SEC into the buffer
+  return { lat: Math.max(0, lat - WARMUP_SEC), conf }; // chirp sits WARMUP_SEC into the buffer
 }
 
 /**
@@ -1339,6 +1360,20 @@ async function autoSync() {
 
   autoSyncing = true;
   el.btnAutoSync.disabled = true;
+
+  // Acquire the mic FIRST — before touching the session — so a permission denial
+  // (or missing mic) can't strand a live session muted/paused with no way back.
+  let micStream;
+  try {
+    const micId = await pickMicDeviceId();
+    const base = { echoCancellation: false, noiseSuppression: false, autoGainControl: false };
+    micStream = await navigator.mediaDevices.getUserMedia({ audio: micId ? { deviceId: { exact: micId }, ...base } : base });
+  } catch (err) {
+    setStatus(`Auto-sync needs microphone access: ${err.message}`);
+    autoSyncing = false; el.btnAutoSync.disabled = false;
+    return; // session untouched — nothing to restore
+  }
+
   // Don't measure over live audio. For a LIVE session, soft-pause instead of a
   // full stop: keep the network buses connected (silent) so AirPlay never
   // re-pairs and Sonos never re-buffers — we'll inject the chirp into the live
@@ -1354,35 +1389,26 @@ async function autoSync() {
     stop();
   }
 
-  let micStream;
-  try {
-    const micId = await pickMicDeviceId();
-    const base = { echoCancellation: false, noiseSuppression: false, autoGainControl: false };
-    micStream = await navigator.mediaDevices.getUserMedia({ audio: micId ? { deviceId: { exact: micId }, ...base } : base });
-  } catch (err) {
-    setStatus(`Auto-sync needs microphone access: ${err.message}`);
-    autoSyncing = false; el.btnAutoSync.disabled = false;
-    return;
-  }
+  const CONF_MIN = 0.15; // below this the chirp wasn't cleanly heard — don't trust it
 
   try {
     const local = [];
     for (let i = 0; i < locals.length; i++) {
       const ch = locals[i];
       setStatus(`Auto-sync: measuring "${ch.info.label}" (${i + 1}/${locals.length})…`);
-      let lat = 0;
-      try { lat = await measureLocalLatencySec(ch, micStream); } catch { /* skip */ }
-      local.push({ ch, lat });
+      let m = null;
+      try { m = await measureLocalLatencySec(ch, micStream); } catch { /* skip */ }
+      local.push({ ch, lat: m ? m.lat : 0, conf: m ? m.conf : 0 });
       await new Promise((r) => setTimeout(r, 250)); // let echoes settle
     }
 
     // The Sonos rooms are grouped and tight, so one measurement (the coordinator)
     // represents the whole group; the group delay then shifts them together.
-    let sonosLat = null;
+    let sonos = null;
     if (rooms.length) {
       setStatus('Auto-sync: measuring Sonos (this takes a few seconds)…');
       try {
-        sonosLat = (wasLive && sonosActive.length)
+        sonos = (wasLive && sonosActive.length)
           ? await measureBusLatencyLive(micStream, window.api.sendSonosPcm)
           : await measureSonosLatencySec(rooms[0], micStream);
       } catch { /* skip */ }
@@ -1391,15 +1417,28 @@ async function autoSync() {
     // AirPlay rides one shared group delay (like Sonos), so one representative
     // measurement shifts the whole AirPlay set together. While live, measure
     // through the existing connection so the receivers are never re-paired.
-    let airplayLat = null;
+    let airplay = null;
     if (receivers.length) {
       setStatus('Auto-sync: measuring AirPlay (this takes a few seconds)…');
       try {
-        airplayLat = (wasLive && airplayActive.length)
+        airplay = (wasLive && airplayActive.length)
           ? await measureBusLatencyLive(micStream, window.api.sendAirPlayPcm)
           : await measureAirPlayLatencySec(receivers[0], micStream);
       } catch { /* skip */ }
     }
+
+    // Only measurements we're confident in feed the alignment; the rest are left
+    // untouched and reported, instead of silently getting a wildly wrong delay.
+    const sonosOk = sonos && sonos.conf >= CONF_MIN;
+    const airplayOk = airplay && airplay.conf >= CONF_MIN;
+    const goodLats = local.filter((r) => r.conf >= CONF_MIN).map((r) => r.lat)
+      .concat(sonosOk ? [sonos.lat] : [])
+      .concat(airplayOk ? [airplay.lat] : []);
+    if (!goodLats.length) {
+      setStatus('Auto-sync: couldn’t hear a clean chirp from any speaker — raise the volume, place the mic (laptop) at the listening spot, then retry.');
+      return;
+    }
+    const maxLat = Math.max(...goodLats);
 
     // Snapshot the current delays BEFORE overwriting, so a bad run can be undone.
     autoSyncBackup = {
@@ -1408,23 +1447,25 @@ async function autoSync() {
       airplay: airplayDelayMs,
     };
 
-    const allLats = local.map((r) => r.lat)
-      .concat(sonosLat != null ? [sonosLat] : [])
-      .concat(airplayLat != null ? [airplayLat] : []);
-    const maxLat = Math.max(...allLats);
-    for (const { ch, lat } of local) {
+    const skipped = [];
+    for (const { ch, lat, conf } of local) {
+      if (conf < CONF_MIN) { skipped.push(ch.info.label); continue; } // low confidence → leave as-is
       ch.offsetMs = Math.max(0, Math.min(DELAY_COMP_RANGE, Math.round((maxLat - lat) * 1000)));
       if (ch.live) ch.live.delay.delayTime.value = clampDelay(ch.offsetMs);
     }
-    if (sonosLat != null) { setSonosDelay(Math.round((maxLat - sonosLat) * 1000)); refreshSonosControls(); }
-    if (airplayLat != null) { setAirplayDelay(Math.round((maxLat - airplayLat) * 1000)); refreshAirPlayControls(); }
+    if (sonosOk) { setSonosDelay(Math.round((maxLat - sonos.lat) * 1000)); refreshSonosControls(); }
+    else if (rooms.length) skipped.push('Sonos');
+    if (airplayOk) { setAirplayDelay(Math.round((maxLat - airplay.lat) * 1000)); refreshAirPlayControls(); }
+    else if (receivers.length) skipped.push('AirPlay');
 
     persistPrefs();
     renderDevices();
-    const parts = local.map((r) => `${r.ch.info.label}: ${r.ch.offsetMs}ms`);
-    if (sonosLat != null) parts.push(`Sonos: ${sonosDelayMs}ms`);
-    if (airplayLat != null) parts.push(`AirPlay: ${airplayDelayMs}ms`);
-    setStatus(`Auto-sync done — ${parts.join(', ')}. Not better? Click “↩ Undo sync”.`);
+    const parts = local.filter((r) => r.conf >= CONF_MIN).map((r) => `${r.ch.info.label}: ${r.ch.offsetMs}ms`);
+    if (sonosOk) parts.push(`Sonos: ${sonosDelayMs}ms`);
+    if (airplayOk) parts.push(`AirPlay: ${airplayDelayMs}ms`);
+    let msg = `Auto-sync done — ${parts.join(', ')}.`;
+    if (skipped.length) msg += ` Couldn’t measure: ${skipped.join(', ')} (left unchanged).`;
+    setStatus(`${msg} Not better? Click “↩ Undo sync”.`);
   } finally {
     micStream.getTracks().forEach((t) => t.stop());
     if (wasLive && wasPlaying) {
