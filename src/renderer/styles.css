@@ -917,7 +917,11 @@ input[type="range"].mini.detent::-webkit-slider-thumb { background: var(--thumb,
 .queue-item.current { background: rgba(70, 208, 198, 0.12); color: #d7f5f1; }
 .queue-item.current::before { color: #7fe3da; }
 
-/* ---- Cast-to-TV header button ---- */
+/* ---- Cast-to-TV header button + how-to tip ---- */
+.cast-wrap { position: relative; display: inline-flex; -webkit-app-region: no-drag; }
+.cast-tip { border-color: rgba(70, 208, 198, 0.35); width: 300px; }
+.cast-tip strong { color: var(--cyan-text); }
+.cast-wrap:hover .cast-tip, .cast-wrap:focus-within .cast-tip { opacity: 1; visibility: visible; transform: translateY(0); }
 .hbtn-cast { background: transparent; border: 1px solid rgba(255, 255, 255, 0.12); color: #9aa1ab; }
 .hbtn-cast:hover { border-color: rgba(70, 208, 198, 0.5); color: var(--cyan-text); }
 .hbtn-cast .ico-tv { font-size: 12px; line-height: 1; }

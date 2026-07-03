@@ -36,9 +36,21 @@
           <button id="btnVisualize" class="hbtn hbtn-viz" title="Visualize">
             <span class="eq" aria-hidden="true"><i></i><i></i><i></i></span>Visualize
           </button>
-          <button id="btnCastTv" class="hbtn hbtn-cast" title="Send visualizer to TV (AirPlay / second display)">
-            <span class="ico-tv" aria-hidden="true">📺</span> Cast to TV
-          </button>
+          <span class="cast-wrap">
+            <button id="btnCastTv" class="hbtn hbtn-cast" title="Send visualizer to TV (AirPlay / second display)">
+              <span class="ico-tv" aria-hidden="true">📺</span> Cast to TV
+            </button>
+            <span class="info-tip cast-tip" role="tooltip">
+              <strong>Cast to TV</strong> puts the visualizer on a second screen while the controls stay here.
+              <br /><br />
+              For an <strong>Apple&nbsp;TV / AirPlay&nbsp;TV</strong>:
+              <br />1. Menu bar → <strong>Control&nbsp;Center</strong> → <strong>Screen&nbsp;Mirroring</strong>.
+              <br />2. Pick your TV, then choose <strong>“Use&nbsp;As&nbsp;Separate&nbsp;Display”</strong> (not Mirror).
+              <br />3. Click <strong>Cast&nbsp;to&nbsp;TV</strong> — it opens fullscreen on the TV.
+              <br /><br />
+              Press <strong>Esc</strong> on the TV (or Cast again) to stop. A wired <strong>HDMI</strong> second display works the same way.
+            </span>
+          </span>
           <button id="btnAddPanel" class="hbtn hbtn-add" title="Add a panel">
             <span class="plus" aria-hidden="true">+</span> Add panel
           </button>
