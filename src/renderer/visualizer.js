@@ -798,6 +798,22 @@ export class Visualizer {
     this.rideFlash = Math.max(this.rideFlash, 0.4);
   }
 
+  /** The tours available for the picker: [{ id, name, genre, current }]. */
+  tourList() {
+    return TOURS.map((t, i) => ({ id: t.id, name: t.name, genre: t.genre || '', current: i === this.tourIdx }));
+  }
+
+  /** Pick a tour by id and pin it (auto off). */
+  setTourById(id) {
+    const idx = TOURS.findIndex((t) => t.id === id);
+    if (idx < 0) return;
+    this.autoTour = false;
+    if (idx !== this.tourIdx) { this._setTour(idx, true); this.rideFlash = Math.max(this.rideFlash, 0.4); }
+  }
+
+  /** Let the ride auto-pick the tour from the music's tempo. */
+  setAutoTour() { this.autoTour = true; }
+
   /** Pick the next act weighted toward the song's current energy, avoiding the
    *  current act and recently-played ones — so the ride never repeats the same
    *  fixed loop, and calm passages land on calm worlds, drops on the bangers. */

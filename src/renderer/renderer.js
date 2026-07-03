@@ -52,6 +52,8 @@ const el = {
   btnAutoSyncUndo: document.getElementById('btnAutoSyncUndo'),
   btnViz: document.getElementById('btnVisualize'),
   btnCastTv: document.getElementById('btnCastTv'),
+  tourPicker: document.getElementById('tourPicker'),
+  tourList: document.getElementById('tourList'),
   timecode: document.getElementById('timecode'),
   timecodeTotal: document.getElementById('timecodeTotal'),
   statusPill: document.getElementById('statusPill'),
@@ -1609,6 +1611,28 @@ function stopVizIdle() {
   el.vizOverlay.classList.remove('idle');
 }
 
+/** With no music playing there's no tempo to auto-pick a tour from, so let the
+ *  user choose one. Populated from the visualizer; picking dismisses the overlay. */
+function showTourPicker() {
+  if (!el.tourPicker || !el.tourList || !visualizer || !visualizer.tourList) return;
+  el.tourList.innerHTML = '';
+  const choose = (fn) => { fn(); hideTourPicker(); };
+  for (const t of visualizer.tourList()) {
+    const b = document.createElement('button');
+    b.className = 'tour-opt' + (t.current ? ' current' : '');
+    b.innerHTML = `<span class="to-name">${t.name}</span><span class="to-genre">${t.genre}</span>`;
+    b.addEventListener('click', () => choose(() => visualizer.setTourById(t.id)));
+    el.tourList.appendChild(b);
+  }
+  const auto = document.createElement('button');
+  auto.className = 'tour-opt tour-auto';
+  auto.innerHTML = '<span class="to-name">Auto</span><span class="to-genre">match the tempo as music plays</span>';
+  auto.addEventListener('click', () => choose(() => visualizer.setAutoTour && visualizer.setAutoTour()));
+  el.tourList.appendChild(auto);
+  el.tourPicker.hidden = false;
+}
+function hideTourPicker() { if (el.tourPicker) el.tourPicker.hidden = true; }
+
 async function openVisualizer() {
   if (!visualizer) visualizer = new Visualizer(el.vizCanvas, { ride: true });
   window.visualizer = visualizer; // exposed for debugging / dev capture
@@ -1618,11 +1642,14 @@ async function openVisualizer() {
   // Go true fullscreen (button click is a valid user gesture for the API).
   if (el.vizOverlay.requestFullscreen) el.vizOverlay.requestFullscreen().catch(() => {});
   visualizer.start(await makeVizAnalyser());
+  // No music? Offer a tour chooser (nothing to auto-detect from).
+  if (!isPlaying) showTourPicker(); else hideTourPicker();
   el.vizOverlay.addEventListener('mousemove', armVizIdle);
   armVizIdle();
 }
 
 function closeVisualizer() {
+  hideTourPicker();
   if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
   if (visualizer) visualizer.stop();
   if (vizCleanup) { vizCleanup(); vizCleanup = null; }

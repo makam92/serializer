@@ -1171,9 +1171,9 @@ const WILDS = byId(['forest', 'aurora', 'space']);
  * Neon Drive = house/synthwave, Wilds = chill/acoustic). ↑/↓ overrides manually.
  */
 export const TOURS = [
-  { id: 'cosmos', name: 'Cosmos', bpm: 142, acts: COSMOS },
-  { id: 'neon', name: 'Neon Drive', bpm: 114, acts: NEON },
-  { id: 'wilds', name: 'Wilds', bpm: 84, acts: WILDS },
+  { id: 'cosmos', name: 'Cosmos', genre: 'Techno · high tempo', bpm: 142, acts: COSMOS },
+  { id: 'neon', name: 'Neon Drive', genre: 'House · synthwave', bpm: 114, acts: NEON },
+  { id: 'wilds', name: 'Wilds', genre: 'Chill · acoustic', bpm: 84, acts: WILDS },
 ];
 
 export const RIDE_ACTS = COSMOS; // back-compat: the default tour's acts

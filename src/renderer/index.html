@@ -276,7 +276,14 @@
       <canvas id="vizCanvas"></canvas>
       <div class="viz-title" id="vizTitle"></div>
       <button id="vizClose" class="viz-close" title="Exit (Esc)">✕</button>
-      <div class="viz-hint">← → change world · Esc to exit</div>
+      <div class="viz-hint">← → world · ↑ ↓ tour · Esc to exit</div>
+      <div id="tourPicker" class="tour-picker" hidden>
+        <div class="tp-card">
+          <div class="tp-h">Choose a tour</div>
+          <div class="tp-sub">No music playing — pick a world to drift through</div>
+          <div class="tp-list" id="tourList"></div>
+        </div>
+      </div>
     </div>
 
     <script type="module" src="renderer.js"></script>
