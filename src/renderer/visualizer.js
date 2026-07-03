@@ -85,7 +85,7 @@ const RIDE = { ZN: 0.6, ZF: 30, ZFOG: 12 };
 // so a ballad lands on Aurora/Star Rail and a drop lands on Wormhole/Tunnel.
 const ACT_ENERGY = {
   // Cosmos
-  starcruise: 0.5, nebula: 0.3, galaxy: 0.52, wormhole: 0.45, wormtransit: 0.62, pulsar: 0.72, blackhole: 0.82, supernova: 0.95,
+  starcruise: 0.5, nebula: 0.3, galaxy: 0.52, wormhole: 0.45, wormtransit: 0.62, pulsar: 0.72, blackhole: 0.82, supernova: 0.95, earth: 0.4,
   // Neon Drive
   tunnel: 0.7, terrain: 0.5, city: 0.7, rainy: 0.4,
   // Wilds
@@ -99,7 +99,7 @@ const ACT_ENERGY = {
 // through 'ambient' atmospheres (slow down, gentle sway, no zoom — they fill-screen).
 const ACT_KIND = {
   starcruise: 'travel', wormtransit: 'travel', tunnel: 'travel', terrain: 'travel', city: 'travel', space: 'travel',
-  blackhole: 'object', tesseract: 'object', mandala: 'object', prism: 'object', galaxy: 'object', pulsar: 'object', supernova: 'object', wormhole: 'object',
+  blackhole: 'object', tesseract: 'object', mandala: 'object', prism: 'object', galaxy: 'object', pulsar: 'object', supernova: 'object', wormhole: 'object', earth: 'object',
   nebula: 'ambient', forest: 'ambient', rainy: 'ambient', aurora: 'ambient',
 };
 const actKindOf = (id) => ACT_KIND[id] || 'object';
@@ -208,7 +208,7 @@ export class Visualizer {
     this._lastRideDrop = -9999;
     // Journey pacing (travel → arrive → depart) + arrival camera.
     this.actKind = 'travel'; this.actPhase = 'travel'; this._departed = false; this.orbitR = 0.02;
-    this.camZoom = 1; this.vcamZoom = 0; this.orbitAmt = 0; this.orbitPhase = 0;
+    this.orbitAmt = 0; this.orbitPhase = 0;
     this.camX = 0; this.camY = 0; this.camRot = 0; this.camScale = 1;
     if (this.ride) {
       this.sprites = this.actObj.colors.map((c) => makeGlowSprite(c[0], c[1], c[2]));
@@ -899,16 +899,17 @@ export class Visualizer {
     else if (this.actT < APP) this.actPhase = 'approach';
     else if (this.actT < this.actDur - DEP) this.actPhase = 'hold';
     else this.actPhase = 'depart';
-    let speedMul = 1; let curveMul = 1; let zoomTarget = 1; let orbitTarget = 0;
+    let speedMul = 1; let curveMul = 1; let orbitTarget = 0;
     if (this.actKind !== 'travel') {
-      const isObj = this.actKind === 'object';
-      if (this.actPhase === 'approach') { const p = Math.min(1, this.actT / APP); speedMul = 1 - 0.62 * p; curveMul = 1 - 0.78 * p; if (isObj) zoomTarget = 0.62 + 0.38 * p; }
+      // Decelerate + straighten the track as you arrive; slowly orbit while holding;
+      // speed back up to depart. (The "appear in the distance → grow" is the
+      // transition dolly in _frameRide, so no per-act zoom is needed here.)
+      if (this.actPhase === 'approach') { const p = Math.min(1, this.actT / APP); speedMul = 1 - 0.62 * p; curveMul = 1 - 0.78 * p; }
       else if (this.actPhase === 'hold') { speedMul = 0.32; curveMul = 0.16; orbitTarget = 1; }
-      else { const p = Math.min(1, (this.actT - (this.actDur - DEP)) / DEP); speedMul = 0.32 + 1.0 * p; curveMul = 0.16 + 0.84 * p; if (isObj) zoomTarget = 1 + 0.4 * p; orbitTarget = 1 - p; }
+      else { const p = Math.min(1, (this.actT - (this.actDur - DEP)) / DEP); speedMul = 0.32 + 1.0 * p; curveMul = 0.16 + 0.84 * p; orbitTarget = 1 - p; }
     }
     if (this.actPhase === 'depart' && !this._departed) { this._departed = true; this.rideSurge += 0.14; }
-    // Arrival camera (zoom toward object destinations + a slow orbital drift on hold).
-    [this.camZoom, this.vcamZoom] = smoothDamp(this.camZoom, this.vcamZoom, zoomTarget, 0.55, dt);
+    // Scenic orbit camera (a slow cinematic drift around object destinations on hold).
     this.orbitAmt += (orbitTarget - this.orbitAmt) * Math.min(1, dt * 2);
     this.orbitPhase += dt * 0.32;   // slow + graceful
     const oR = Math.min(this.W, this.H) * this.orbitR * this.orbitAmt;
@@ -917,7 +918,7 @@ export class Visualizer {
     this.camX = (Math.cos(op) * 0.8 + Math.cos(op * 0.53 + 1.2) * 0.3) * oR;
     this.camY = (Math.sin(op * 0.9) * 0.6 + Math.sin(op * 0.37) * 0.28) * oR;
     this.camRot = (Math.sin(op * 0.5) * 0.06 + Math.sin(op * 0.23) * 0.03) * this.orbitAmt;
-    this.camScale = this.camZoom * (1 + 0.05 * this.orbitAmt * Math.sin(op * 0.31));
+    this.camScale = 1 + 0.05 * this.orbitAmt * Math.sin(op * 0.31); // gentle breath during orbit
 
     const tspeed = 0.16 * (0.6 + a.energy * 1.8) * tempoF * speedMul + this.rideSurge;
     [this.rideSpeed, this.vrideSpeed] = smoothDamp(this.rideSpeed, this.vrideSpeed, Math.min(1.7, tspeed), 0.5, dt);
@@ -941,7 +942,7 @@ export class Visualizer {
 
     // Act timeline (auto-advance once the cross-fade has settled).
     this.actT += dt; this._tourTime += dt;
-    if (this.actBlend < 1) this.actBlend = Math.min(1, this.actBlend + dt / 2.6); // slow, smooth dissolve
+    if (this.actBlend < 1) this.actBlend = Math.min(1, this.actBlend + dt / 3.4); // slow travel-in transition
     if (this.actT > this.actDur && this.actBlend >= 1) {
       // Auto-pick the tour by tempo (with a dwell so it doesn't thrash), else just
       // advance to the next act within the current tour.
@@ -997,15 +998,32 @@ export class Visualizer {
       center: (z) => project(0, 0, z), project,
     });
 
-    // Draw the world (cross-fade the outgoing act during a warp). The arrival camera
-    // (zoom toward object destinations + orbital drift on hold) transforms ONLY the
-    // act — the dust/rings below stay in screen space as the ride's own layer.
-    const cz = this.camScale || 1; const cxo = this.camX || 0; const cyo = this.camY || 0; const cro = this.camRot || 0;
-    const needCam = cz !== 1 || cxo !== 0 || cyo !== 0 || cro !== 0;
-    if (needCam) { ctx.save(); ctx.translate(cx + cxo, cy + cyo); ctx.rotate(cro); ctx.scale(cz, cz); ctx.translate(-cx, -cy); }
-    if (prev && blend < 1) prev.draw(mkR(prev, 1 - blend));
-    cur.draw(mkR(cur, blend >= 1 ? 1 : blend));
-    if (needCam) ctx.restore();
+    // Transition: fly OUT of the current world (fade + a slight push past you) while
+    // the NEXT world appears tiny at the tunnel's vanishing point and grows toward
+    // you with real perspective — you travel down the tunnel until you arrive in it.
+    // Then its scenic orbit camera takes over. (Only the act draws are transformed;
+    // the dust/rings below stay in screen space.)
+    if (prev && blend < 1) {
+      const ps = 1 + (1 - blend) * 0.22;
+      ctx.save(); ctx.translate(cx, cy); ctx.scale(ps, ps); ctx.translate(-cx, -cy);
+      prev.draw(mkR(prev, 1 - blend));
+      ctx.restore();
+    }
+    if (blend < 1) {
+      const vp = project(0, 0, RIDE.ZF * 0.85);          // the tunnel's vanishing point
+      const s = 1 / (10 - 9 * blend);                    // perspective growth 0.1 → 1
+      const px = vp[0] + (cx - vp[0]) * blend;           // pivot eases from far centre → screen centre
+      const py = vp[1] + (cy - vp[1]) * blend;
+      ctx.save(); ctx.translate(px, py); ctx.scale(s, s); ctx.translate(-cx, -cy);
+      cur.draw(mkR(cur, Math.min(1, 0.12 + blend * 1.05))); // faint far away, full on arrival
+      ctx.restore();
+    } else {
+      const cz = this.camScale || 1; const cxo = this.camX || 0; const cyo = this.camY || 0; const cro = this.camRot || 0;
+      const needCam = cz !== 1 || cxo !== 0 || cyo !== 0 || cro !== 0;
+      if (needCam) { ctx.save(); ctx.translate(cx + cxo, cy + cyo); ctx.rotate(cro); ctx.scale(cz, cz); ctx.translate(-cx, -cy); }
+      cur.draw(mkR(cur, 1));
+      if (needCam) ctx.restore();
+    }
 
     // Sound rings rushing toward the camera along the track.
     // On an object destination, fade the streaming dust + sound rings as you settle
