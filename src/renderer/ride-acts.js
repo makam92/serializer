@@ -1165,13 +1165,158 @@ const byId = (ids) => ids.map((id) => CLASSIC.find((a) => a.id === id)).filter(B
 const NEON = byId(['tunnel', 'terrain', 'city', 'rainy']);
 const WILDS = byId(['forest', 'aurora', 'space']);
 
+// ---- PRISM: geometric / psytrance tour (4D + sacred geometry + light) ----
+const PRISM = [
+  {
+    // A real 4-D hypercube (tesseract): 16 vertices rotated in two 4-D planes
+    // (XW and YZ), projected 4D→3D→2D. The inner cube appears to turn inside out.
+    id: 'tesseract', name: 'Tesseract', hue: 280, bg: [4, 3, 12],
+    colors: [[180, 140, 255], [120, 220, 255], [255, 140, 230]],
+    draw(R) {
+      const ctx = R.ctx; const W = R.W; const H = R.H; const A = R.alpha; const k = R.kick || 0;
+      const cx = R.cx; const cy = R.cy;
+      if (!this._tess) {
+        const V = [];
+        for (let i = 0; i < 16; i++) V.push([(i & 1) ? 1 : -1, (i & 2) ? 1 : -1, (i & 4) ? 1 : -1, (i & 8) ? 1 : -1]);
+        const E = [];
+        for (let a = 0; a < 16; a++) for (let b = a + 1; b < 16; b++) {
+          let diff = 0; for (let d = 0; d < 4; d++) if (V[a][d] !== V[b][d]) diff++;
+          if (diff === 1) E.push([a, b]);
+        }
+        this._tess = { V, E };
+      }
+      const V = this._tess.V; const E = this._tess.E;
+      if (this._ta === undefined) { this._ta = 0; this._tb = 0; }
+      this._ta += 0.006 + R.speed * 0.01 + k * 0.02;   // XW-plane spin
+      this._tb += 0.004 + R.speed * 0.006;             // YZ-plane spin
+      const ca = Math.cos(this._ta); const sa = Math.sin(this._ta);
+      const cb = Math.cos(this._tb); const sb = Math.sin(this._tb);
+      const scale = Math.min(W, H) * (0.26 + 0.02 * R.energy + k * 0.02);
+      const P = []; let mink = Infinity; let maxk = -Infinity;
+      for (let i = 0; i < 16; i++) {
+        let x = V[i][0]; let y = V[i][1]; let z = V[i][2]; let w = V[i][3];
+        const nx = x * ca - w * sa; w = x * sa + w * ca; x = nx;   // rotate XW
+        const ny = y * cb - z * sb; z = y * sb + z * cb; y = ny;   // rotate YZ
+        const k4 = 1 / (2.4 - w);                                   // 4D→3D perspective
+        const x3 = x * k4; const y3 = y * k4; const z3 = z * k4;
+        const k3 = 1 / (3.0 - z3);                                  // 3D→2D perspective
+        P.push([cx + x3 * k3 * scale, cy + y3 * k3 * scale, k3]);
+        if (k3 < mink) mink = k3; if (k3 > maxk) maxk = k3;
+      }
+      const span = (maxk - mink) || 1e-6;
+      ctx.globalCompositeOperation = 'lighter';
+      // core glow
+      const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, scale * 1.7);
+      g.addColorStop(0, `hsla(${R.hue},90%,60%,${(0.06 + k * 0.04).toFixed(3)})`);
+      g.addColorStop(1, `hsla(${R.hue},90%,50%,0)`);
+      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(cx, cy, scale * 1.7, 0, 6.2832); ctx.fill();
+      for (let e = 0; e < E.length; e++) {
+        const p = P[E[e][0]]; const q = P[E[e][1]];
+        const dep = ((p[2] + q[2]) * 0.5 - mink) / span;           // 0 far … 1 near
+        const hue = (R.hue + dep * 80) % 360;
+        ctx.strokeStyle = `hsla(${hue.toFixed(0)},90%,${(60 + dep * 22).toFixed(0)}%,${((0.12 + 0.5 * dep) * A * (1 + k * 0.4)).toFixed(3)})`;
+        ctx.lineWidth = 0.8 + 2.4 * dep;
+        ctx.beginPath(); ctx.moveTo(p[0], p[1]); ctx.lineTo(q[0], q[1]); ctx.stroke();
+      }
+      for (let i = 0; i < 16; i++) {
+        const dep = (P[i][2] - mink) / span;
+        ctx.fillStyle = `hsla(${((R.hue + dep * 80) % 360).toFixed(0)},95%,${(70 + dep * 20).toFixed(0)}%,${(0.5 * A).toFixed(3)})`;
+        ctx.beginPath(); ctx.arc(P[i][0], P[i][1], 1.5 + 3.5 * dep, 0, 6.2832); ctx.fill();
+      }
+      ctx.globalCompositeOperation = 'source-over';
+    },
+  },
+  {
+    // Kaleidoscopic mandala: concentric rings of N-fold petals counter-rotating; the
+    // symmetry order snaps to a new value on strong beats.
+    id: 'mandala', name: 'Mandala', hue: 190, bg: [6, 4, 14],
+    colors: [[120, 230, 255], [255, 180, 120], [200, 140, 255]],
+    draw(R) {
+      const ctx = R.ctx; const W = R.W; const H = R.H; const A = R.alpha; const k = R.kick || 0;
+      if (this._mn === undefined) this._mn = 8;
+      if (R.beat && k > 0.7) { const opts = [6, 8, 10, 12]; this._mn = opts[(Math.random() * opts.length) | 0]; }
+      const N = this._mn;
+      if (this._mr === undefined) this._mr = 0;
+      this._mr += 0.004 + R.speed * 0.01; const rot = this._mr;
+      const R0 = Math.min(W, H) * 0.42;
+      ctx.save(); ctx.translate(R.cx, R.cy); ctx.globalCompositeOperation = 'lighter';
+      const rings = 5;
+      for (let ri = 1; ri <= rings; ri++) {
+        const rr = R0 * (ri / rings) * (1 + 0.03 * Math.sin(rot * 2 + ri) + R.bass * 0.05);
+        const hue = (R.hue + ri * 24 + rot * 20) % 360;
+        const petals = N * ri;
+        const aBase = (0.05 + 0.14 * (1 - ri / rings)) * A * (1 + k * 0.4);
+        const pr = R0 * 0.05 * (1.1 - ri / rings * 0.6) * (1 + k * 0.3);
+        ctx.strokeStyle = `hsla(${hue.toFixed(0)},85%,66%,${aBase.toFixed(3)})`;
+        ctx.lineWidth = 1;
+        for (let p = 0; p < petals; p++) {
+          const th = rot * (ri % 2 ? 1 : -1) + p * (6.2832 / petals);
+          ctx.save(); ctx.translate(Math.cos(th) * rr, Math.sin(th) * rr); ctx.rotate(th);
+          ctx.beginPath(); ctx.ellipse(0, 0, pr * 1.8, pr * 0.7, 0, 0, 6.2832); ctx.stroke(); ctx.restore();
+        }
+        ctx.strokeStyle = `hsla(${hue.toFixed(0)},80%,60%,${(aBase * 0.5).toFixed(3)})`;
+        ctx.beginPath(); ctx.arc(0, 0, rr, 0, 6.2832); ctx.stroke();
+      }
+      for (let i = 0; i < N; i++) {
+        const th = rot + i * (6.2832 / N);
+        ctx.strokeStyle = `hsla(${((R.hue + 60) % 360)},80%,64%,${(0.05 * A).toFixed(3)})`;
+        ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(Math.cos(th) * R0, Math.sin(th) * R0); ctx.stroke();
+      }
+      const g = ctx.createRadialGradient(0, 0, 0, 0, 0, R0 * 0.3);
+      g.addColorStop(0, `hsla(${R.hue},90%,72%,${(0.3 + k * 0.1).toFixed(3)})`);
+      g.addColorStop(1, `hsla(${R.hue},90%,55%,0)`);
+      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(0, 0, R0 * 0.3, 0, 6.2832); ctx.fill();
+      ctx.restore(); ctx.globalCompositeOperation = 'source-over';
+    },
+  },
+  {
+    // Prism: a white beam refracting into a dispersed rainbow fan through a slowly
+    // tumbling glass triangle.
+    id: 'prism', name: 'Prism', hue: 0, bg: [3, 3, 8],
+    colors: [[255, 120, 120], [120, 255, 160], [120, 180, 255]],
+    draw(R) {
+      const ctx = R.ctx; const W = R.W; const H = R.H; const A = R.alpha; const k = R.kick || 0;
+      if (this._pr === undefined) this._pr = 0;
+      this._pr += 0.003 + R.speed * 0.006 + k * 0.01; const rot = this._pr;
+      const beamLen = Math.min(W, H) * 0.42; const ps = Math.min(W, H) * 0.12;
+      ctx.save(); ctx.translate(R.cx, R.cy); ctx.globalCompositeOperation = 'lighter';
+      // glass prism (tumbling)
+      ctx.save(); ctx.rotate(Math.sin(rot) * 0.3);
+      const gg = ctx.createLinearGradient(0, -ps, 0, ps);
+      gg.addColorStop(0, `hsla(210,30%,80%,${(0.05 * A).toFixed(3)})`); gg.addColorStop(1, 'hsla(210,30%,60%,0)');
+      ctx.beginPath(); ctx.moveTo(0, -ps); ctx.lineTo(ps * 0.9, ps * 0.7); ctx.lineTo(-ps * 0.9, ps * 0.7); ctx.closePath();
+      ctx.fillStyle = gg; ctx.fill();
+      ctx.strokeStyle = `hsla(210,20%,90%,${(0.4 * A).toFixed(3)})`; ctx.lineWidth = 2; ctx.stroke();
+      ctx.restore();
+      // incoming white beam
+      ctx.strokeStyle = `hsla(0,0%,100%,${(0.5 * A).toFixed(3)})`; ctx.lineWidth = 2 + k * 2;
+      ctx.beginPath(); ctx.moveTo(-beamLen, 0); ctx.lineTo(0, 0); ctx.stroke();
+      // dispersed spectrum fan
+      const NC = 24; const spread = 0.5 + 0.2 * Math.sin(rot) + R.energy * 0.3;
+      for (let i = 0; i < NC; i++) {
+        const f = i / (NC - 1);
+        const ang = (f - 0.5) * spread + Math.sin(rot * 1.3) * 0.1;
+        const al = (0.12 + 0.08 * (1 + Math.sin(rot + i))) * A * (1 + k * 0.3);
+        ctx.strokeStyle = `hsla(${(f * 300).toFixed(0)},95%,62%,${al.toFixed(3)})`;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(Math.cos(ang) * beamLen, Math.sin(ang) * beamLen); ctx.stroke();
+      }
+      const g = ctx.createRadialGradient(0, 0, 0, 0, 0, ps * 0.6);
+      g.addColorStop(0, `hsla(0,0%,100%,${(0.5 + k * 0.1).toFixed(3)})`); g.addColorStop(1, 'hsla(0,0%,100%,0)');
+      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(0, 0, ps * 0.6, 0, 6.2832); ctx.fill();
+      ctx.restore(); ctx.globalCompositeOperation = 'source-over';
+    },
+  },
+];
+
 /**
  * Tours — themed journeys for different genres. `bpm` is the tempo band each suits;
  * the ride auto-selects a tour from the detected BPM (Cosmos = techno / high BPM,
  * Neon Drive = house/synthwave, Wilds = chill/acoustic). ↑/↓ overrides manually.
  */
 export const TOURS = [
-  { id: 'cosmos', name: 'Cosmos', genre: 'Techno · high tempo', bpm: 142, acts: COSMOS },
+  { id: 'cosmos', name: 'Cosmos', genre: 'Techno · high tempo', bpm: 140, acts: COSMOS },
+  { id: 'prism', name: 'Prism', genre: 'Psytrance · geometric', bpm: 158, acts: PRISM },
   { id: 'neon', name: 'Neon Drive', genre: 'House · synthwave', bpm: 114, acts: NEON },
   { id: 'wilds', name: 'Wilds', genre: 'Chill · acoustic', bpm: 84, acts: WILDS },
 ];

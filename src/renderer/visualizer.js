@@ -90,6 +90,8 @@ const ACT_ENERGY = {
   tunnel: 0.7, terrain: 0.5, city: 0.7, rainy: 0.4,
   // Wilds
   forest: 0.35, aurora: 0.3, space: 0.3,
+  // Prism
+  tesseract: 0.8, mandala: 0.6, prism: 0.55,
 };
 
 // Critically-damped smoothing — eases a value toward a target with no overshoot.
