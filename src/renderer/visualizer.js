@@ -81,6 +81,9 @@ const MOODS = [
 const J = { ZNEAR: 0.5, ZFAR: 26, ZFOG0: 9 };
 // ---- "Ride" mode: a longer track with a deeper draw distance ----
 const RIDE = { ZN: 0.6, ZF: 30, ZFOG: 12 };
+// Which acts suit which energy (0 = calm … 1 = banger) — steers ride act selection
+// so a ballad lands on Aurora/Star Rail and a drop lands on Wormhole/Tunnel.
+const ACT_ENERGY = { starcruise: 0.5, nebula: 0.3, galaxy: 0.52, wormhole: 0.45, wormtransit: 0.62, pulsar: 0.72, blackhole: 0.82, supernova: 0.95 };
 
 // Critically-damped smoothing — eases a value toward a target with no overshoot.
 // Returns [newX, newV]. tau = approx time (s) to cover ~63% of the distance.
@@ -724,15 +727,41 @@ export class Visualizer {
   // ---- Ride mode: a continuous generative rollercoaster --------------------
 
   /** Warp into the next/prev act (manual ← / → or the auto-timeline). */
-  _nextAct(dir, warp) {
+  _nextAct(dir, warp, target) {
     this.prevActObj = this.actObj;
-    this.actIdx = (this.actIdx + dir + RIDE_ACTS.length) % RIDE_ACTS.length;
+    this.actIdx = (target != null) ? target : (this.actIdx + dir + RIDE_ACTS.length) % RIDE_ACTS.length;
     this.actObj = RIDE_ACTS[this.actIdx];
     this.sprites = this.actObj.colors.map((c) => makeGlowSprite(c[0], c[1], c[2]));
     this.actT = 0;
     this.actBlend = warp ? 0 : 1;
     this.actDur = 20 + Math.random() * 14;
-    if (warp) { this.rideSurge += 0.6; this.rideFlash = Math.max(this.rideFlash, 0.55); }
+    const h = this._actHist || (this._actHist = []);
+    h.push(this.actIdx); if (h.length > 4) h.shift();
+    if (warp) { this.rideSurge += 0.6; this.rideFlash = Math.max(this.rideFlash, 0.3); }
+  }
+
+  /** Pick the next act weighted toward the song's current energy, avoiding the
+   *  current act and recently-played ones — so the ride never repeats the same
+   *  fixed loop, and calm passages land on calm worlds, drops on the bangers. */
+  _pickNextAct() {
+    const acts = RIDE_ACTS; const cur = this.actIdx;
+    const hist = this._actHist || (this._actHist = []);
+    // Narrative chain: the exterior wormhole naturally dives into its transit.
+    const follow = { wormhole: 'wormtransit' };
+    const nextId = follow[acts[cur].id];
+    if (nextId) { const fi = acts.findIndex((a) => a.id === nextId); if (fi >= 0 && fi !== cur && Math.random() < 0.72) return fi; }
+    const e = Math.max(0, Math.min(1, this.rideIntensity * 1.7)); // smoothed song energy 0..1
+    let best = (cur + 1) % acts.length; let bestW = -1;
+    for (let i = 0; i < acts.length; i++) {
+      if (i === cur) continue;
+      const ai = ACT_ENERGY[acts[i].id] == null ? 0.5 : ACT_ENERGY[acts[i].id];
+      let w = Math.exp(-((ai - e) * (ai - e)) / 0.16);      // prefer energy-matched worlds
+      const seen = hist.lastIndexOf(i);
+      if (seen >= 0) w *= 1 - 0.85 / (hist.length - seen);  // penalize recently-played
+      w *= 0.6 + Math.random() * 0.8;                       // jitter — never deterministic
+      if (w > bestW) { bestW = w; best = i; }
+    }
+    return best;
   }
 
   /** Advance the generative track: winding curvature, banking, speed, act timeline. */
@@ -748,6 +777,12 @@ export class Visualizer {
       this.bendYDrop = 0.7;
       this.rideFlash = Math.max(this.rideFlash, Math.min(0.5, 0.3 + a.energy * 0.4));
       if (this.rideRings.length < 12) this.rideRings.push({ z: RIDE.ZFOG, life: 1 });
+      // Big drop once we've settled into a world → warp to a fresh act ON the beat
+      // (musical structure, like a real cut), rate-limited so it can't strobe scenes.
+      if (this.actT > 11 && this.actBlend >= 1 && a.energy > 0.5 && now - (this._lastActWarp || -9999) > 9000) {
+        this._lastActWarp = now;
+        this._nextAct(1, true, this._pickNextAct());
+      }
     }
     this.rideSurge *= 0.94; this.bendYDrop *= 0.92;
     const tspeed = 0.16 * (0.6 + a.energy * 1.8) * tempoF + this.rideSurge;
@@ -772,7 +807,7 @@ export class Visualizer {
     // Act timeline (auto-advance once the cross-fade has settled).
     this.actT += dt;
     if (this.actBlend < 1) this.actBlend = Math.min(1, this.actBlend + dt / 1.4);
-    if (this.actT > this.actDur && this.actBlend >= 1) this._nextAct(1, true);
+    if (this.actT > this.actDur && this.actBlend >= 1) this._nextAct(1, true, this._pickNextAct());
     this.rideFlash *= 0.92;
   }
 
@@ -849,15 +884,47 @@ export class Visualizer {
       if (size > 3.5) size = 3.5;
       if (pr[0] < -size || pr[0] > W + size || pr[1] < -size || pr[1] > H + size) continue;
       const fog = Math.max(0, Math.min(1, (RIDE.ZF - p.z) / (RIDE.ZF - RIDE.ZFOG)));
-      ctx.globalAlpha = Math.min(0.92, fog * Math.min(1, inv * 0.4)) * 0.85;
+      const pa = Math.min(0.92, fog * Math.min(1, inv * 0.4)) * 0.85;
+      ctx.globalAlpha = pa;
       ctx.drawImage(this.sprites[p.sprite], pr[0] - size / 2, pr[1] - size / 2, size, size);
+      // During a warp the dust stretches into hyperspace streaks past the camera.
+      if (blend < 1) {
+        const s2 = (1 - blend) * 0.6;
+        ctx.strokeStyle = `hsla(${cur.hue},85%,64%,${(pa * 0.4).toFixed(3)})`;
+        ctx.lineWidth = Math.max(0.6, size * 0.45);
+        ctx.beginPath(); ctx.moveTo(pr[0], pr[1]);
+        ctx.lineTo(pr[0] + (pr[0] - cx) * s2, pr[1] + (pr[1] - cy) * s2); ctx.stroke();
+      }
     }
     ctx.globalAlpha = 1;
+
+    // Hyperspace jump — a radial star-streak burst that ties every act transition
+    // together into one journey (strongest at the cut, eases out as the new world
+    // streams in). Shared across all acts, so every transition feels like a warp.
+    if (this.actBlend < 1) {
+      const jump = 1 - this.actBlend;
+      const mr = Math.hypot(W, H) * 0.6;
+      ctx.globalCompositeOperation = 'lighter';
+      for (let i = 0; i < 200; i++) {
+        const ang = i * 2.399963 + this.rideS * 0.02;
+        const ph = (this.rideS * 0.06 + (i * 0.61803) % 1) % 1;
+        const r = Math.pow(ph, 1.6) * mr;
+        const dx = Math.cos(ang); const dy = Math.sin(ang);
+        const len = (14 + r * 0.18) * jump;
+        const bri = jump * 0.45 * Math.min(1, (1 - ph) * 3) * Math.min(1, ph * 6);
+        if (bri <= 0.02) continue;
+        ctx.strokeStyle = `hsla(208,30%,94%,${bri.toFixed(3)})`;
+        ctx.lineWidth = 0.7 + jump * 1.3;
+        ctx.beginPath(); ctx.moveTo(cx + dx * r, cy + dy * r);
+        ctx.lineTo(cx + dx * (r + len), cy + dy * (r + len)); ctx.stroke();
+      }
+      ctx.globalCompositeOperation = 'source-over';
+    }
 
     // Warp / drop bloom.
     if (this.rideFlash > 0.01) {
       ctx.globalCompositeOperation = 'lighter';
-      ctx.fillStyle = `rgba(255,255,255,${Math.min(0.5, this.rideFlash * 0.5)})`;
+      ctx.fillStyle = `rgba(255,255,255,${Math.min(0.28, this.rideFlash * 0.32)})`;
       ctx.fillRect(0, 0, W, H);
     }
 

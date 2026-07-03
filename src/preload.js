@@ -1,8 +1,6 @@
 'use strict';
 
 const { contextBridge, ipcRenderer } = require('electron');
-const fs = require('node:fs');
-const path = require('node:path');
 
 contextBridge.exposeInMainWorld('api', {
   /**
@@ -12,14 +10,12 @@ contextBridge.exposeInMainWorld('api', {
   pickAudioFiles: () => ipcRenderer.invoke('dialog:openAudioFiles'),
 
   /**
-   * Read a local audio file as bytes so the renderer can decode it.
+   * Read a local audio file as bytes so the renderer can decode it. Goes through
+   * main, which only permits paths the native picker actually returned.
    * @param {string} filePath
    * @returns {Promise<{name: string, bytes: Uint8Array}>}
    */
-  readAudioFile: async (filePath) => {
-    const buf = await fs.promises.readFile(filePath);
-    return { name: path.basename(filePath), bytes: new Uint8Array(buf) };
-  },
+  readAudioFile: (filePath) => ipcRenderer.invoke('file:readAudio', filePath),
 
   /**
    * Discover Sonos rooms on the local network.

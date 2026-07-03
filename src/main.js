@@ -2,6 +2,12 @@
 
 const { app, BrowserWindow, ipcMain, dialog, session } = require('electron');
 const path = require('node:path');
+const fs = require('node:fs');
+
+// Paths the user actually chose via the native picker — the only files the
+// renderer is allowed to read back. Prevents a compromised/injected renderer from
+// reading arbitrary files off disk through the readAudio bridge.
+const allowedAudioPaths = new Set();
 const sonos = require('./sonos');
 const airplay = require('./airplay');
 const { StreamServer } = require('./streamserver');
@@ -61,6 +67,12 @@ function createWindow() {
 
   mainWindow.loadFile(path.join(__dirname, 'renderer', 'index.html'));
 
+  // Hardening: this is a local-only app. Deny popups and block navigation away
+  // from the bundled UI so injected/remote content can't hijack the window (which
+  // would inherit the `api` bridge, incl. file read).
+  mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  mainWindow.webContents.on('will-navigate', (e) => e.preventDefault());
+
   // Closing the window (which does NOT quit on macOS) must stop any active
   // Sonos/AirPlay broadcast — otherwise they keep playing with no UI to stop them.
   mainWindow.on('close', stopStreamingToDevices);
@@ -91,7 +103,17 @@ ipcMain.handle('dialog:openAudioFiles', async () => {
     ],
   });
   if (result.canceled) return [];
+  for (const p of result.filePaths) allowedAudioPaths.add(p);
   return result.filePaths;
+});
+
+// Read a chosen audio file as bytes. Only paths the picker returned are allowed.
+ipcMain.handle('file:readAudio', async (_e, filePath) => {
+  if (typeof filePath !== 'string' || !allowedAudioPaths.has(filePath)) {
+    throw new Error('file not authorized');
+  }
+  const buf = await fs.promises.readFile(filePath);
+  return { name: path.basename(filePath), bytes: new Uint8Array(buf) };
 });
 
 // Discover Sonos rooms on the LAN (renderer asks via this channel).
@@ -102,7 +124,11 @@ ipcMain.handle('sonos:discover', async () => {
 });
 
 // Live PCM frames from the renderer's BlackHole capture → fan out to Sonos clients.
-ipcMain.on('sonos:pcm', (_e, buf) => { if (streamServer) streamServer.writePcm(Buffer.from(buf)); });
+ipcMain.on('sonos:pcm', (_e, buf) => {
+  // Fire-and-forget listener: a throw here is an uncaught exception in main (crash),
+  // so guard the payload type and swallow errors.
+  try { if (streamServer && (ArrayBuffer.isView(buf) || buf instanceof ArrayBuffer)) streamServer.writePcm(Buffer.from(buf)); } catch {}
+});
 
 // Current Sonos group, tracked so we can update it incrementally — adding or
 // removing a follower must NOT disturb the coordinator's stream (which would
@@ -197,7 +223,9 @@ ipcMain.handle('airplay:passcode', (_e, { key, passcode }) => { airplayCaster.se
 
 // Live PCM frames from the renderer's capture → AirPlay receivers. Separate from
 // the Sonos feed so either can run alone.
-ipcMain.on('airplay:pcm', (_e, buf) => airplayCaster.writePcm(Buffer.from(buf)));
+ipcMain.on('airplay:pcm', (_e, buf) => {
+  try { if (ArrayBuffer.isView(buf) || buf instanceof ArrayBuffer) airplayCaster.writePcm(Buffer.from(buf)); } catch {}
+});
 
 if (gotSingleInstanceLock) app.whenReady().then(async () => {
   configureMediaPermissions();
