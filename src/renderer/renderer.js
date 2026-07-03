@@ -39,6 +39,13 @@ const el = {
   vuR: document.getElementById('vuR'),
   btnPlay: document.getElementById('btnPlay'),
   btnStop: document.getElementById('btnStop'),
+  btnPrev: document.getElementById('btnPrev'),
+  btnNext: document.getElementById('btnNext'),
+  btnShuffle: document.getElementById('btnShuffle'),
+  btnRepeat: document.getElementById('btnRepeat'),
+  queueWrap: document.getElementById('queueWrap'),
+  queueList: document.getElementById('queueList'),
+  queueCount: document.getElementById('queueCount'),
   masterVol: document.getElementById('masterVol'),
   btnRescan: document.getElementById('btnRescan'),
   btnAutoSync: document.getElementById('btnAutoSync'),
@@ -108,6 +115,15 @@ let localMuted = false; // "Mute local output" (echo banner) — silences local 
 let isPlaying = false;
 let durationSec = 0;
 let seeking = false;
+
+// ---- Playlist / queue (file mode) ----
+let queue = [];            // [{ path, name }]
+let queueIndex = -1;
+let repeatMode = 'off';    // 'off' | 'all' | 'one'
+let shuffle = false;
+let advancing = false;     // debounces auto-advance at end of track
+let shufflePlayed = new Set(); // indices played this shuffle pass (so each plays once)
+let loadFailures = 0;      // consecutive load failures — bail out instead of spinning
 
 // live state
 let inputDeviceId = '';
@@ -307,18 +323,35 @@ function populateInputs(inputs) {
   inputDeviceId = el.inputSelect.value;
 }
 
-// ---- FILE mode: source loading ----
+// ---- FILE mode: source loading + playlist/queue ----
+// Picking files builds a queue (the picker allows multi-select); auto-advance,
+// next/prev, shuffle and repeat all operate over it.
 async function loadFile() {
   const paths = await window.api.pickAudioFiles();
   if (!paths.length) return;
-  const { name, bytes } = await window.api.readAudioFile(paths[0]);
+  queue = paths.map((p) => ({ path: p, name: p.replace(/^.*[\\/]/, '') }));
+  shufflePlayed = new Set();
+  loadFailures = 0;
+  renderQueue();
+  await loadQueueIndex(0, false);
+}
 
+/** Read + decode a queue entry into the shared object URL and attach to channels. */
+async function loadTrack(entry) {
+  let bytes; let name;
+  try {
+    ({ name, bytes } = await window.api.readAudioFile(entry.path));
+  } catch {
+    el.trackSub.textContent = 'Could not read this file';
+    setStatus(`Could not read "${entry.name}".`);
+    return false;
+  }
   if (currentObjectUrl) URL.revokeObjectURL(currentObjectUrl);
   currentObjectUrl = URL.createObjectURL(new Blob([bytes]));
-  trackName = name;
+  trackName = name || entry.name;
   durationSec = 0;
 
-  el.trackTitle.textContent = name;
+  el.trackTitle.textContent = trackName;
   el.trackSub.textContent = 'Loading…';
 
   await Promise.all([...channels.values()].map((ch) => attachSource(ch)));
@@ -326,7 +359,94 @@ async function loadFile() {
   el.btnPlay.disabled = false;
   el.btnStop.disabled = false;
   el.seek.disabled = false;
-  setStatus(`Loaded "${name}".`);
+  return true;
+}
+
+/** Load queue[i]; keep playing if we were (or if autoplay is requested). */
+async function loadQueueIndex(i, autoplay) {
+  if (i < 0 || i >= queue.length) return;
+  const wasPlaying = autoplay || (isPlaying && playMode === 'file');
+  queueIndex = i;
+  shufflePlayed.add(i);
+  updateQueueUI();
+  const ok = await loadTrack(queue[i]);
+  if (!ok) {
+    // Skip an unreadable file, but never spin forever: after a full pass of
+    // failures (e.g. every file was moved/deleted), give up and stop.
+    if (wasPlaying && ++loadFailures < queue.length) return nextTrack(true);
+    loadFailures = 0;
+    if (wasPlaying) stop();
+    return;
+  }
+  loadFailures = 0;
+  const pos = queue.length > 1 ? ` (${i + 1}/${queue.length})` : '';
+  setStatus(`Loaded "${queue[i].name}"${pos}.`);
+  if (wasPlaying) await play();
+}
+
+/** Which index plays next. `auto` = triggered by a track ending (vs a manual skip). */
+function computeNext(auto) {
+  if (!queue.length) return -1;
+  if (auto && repeatMode === 'one') return queueIndex;
+  if (shuffle) {
+    if (queue.length === 1) return (auto && repeatMode === 'off') ? -1 : 0;
+    // Play every track once per pass (no repeats); exhausting the pass stops on
+    // repeat off, or reshuffles on repeat all.
+    let remaining = [];
+    for (let n = 0; n < queue.length; n++) if (n !== queueIndex && !shufflePlayed.has(n)) remaining.push(n);
+    if (!remaining.length) {
+      if (repeatMode === 'off' && auto) return -1;
+      shufflePlayed = new Set([queueIndex]);
+      for (let n = 0; n < queue.length; n++) if (n !== queueIndex) remaining.push(n);
+      if (!remaining.length) return 0;
+    }
+    return remaining[Math.floor(Math.random() * remaining.length)];
+  }
+  if (queueIndex < queue.length - 1) return queueIndex + 1;
+  if (repeatMode === 'off' && auto) return -1; // stop after the last track
+  return 0;                                     // wrap (repeat all, or a manual skip)
+}
+
+function nextTrack(auto) {
+  const n = computeNext(auto);
+  if (n < 0) { stop(); return Promise.resolve(); }
+  return loadQueueIndex(n, true);
+}
+
+function prevTrack() {
+  if (!queue.length) return;
+  // Restart the current track if we're more than 3s in, else step back.
+  const ref = referenceChannel();
+  if (ref && ref.audio.currentTime > 3) { seekTo(0); return; }
+  const p = queueIndex > 0 ? queueIndex - 1 : (repeatMode !== 'off' ? queue.length - 1 : 0);
+  loadQueueIndex(p, isPlaying && playMode === 'file');
+}
+
+function renderQueue() {
+  if (!el.queueList) return;
+  el.queueList.innerHTML = '';
+  queue.forEach((entry, i) => {
+    const li = document.createElement('li');
+    li.className = 'queue-item' + (i === queueIndex ? ' current' : '');
+    li.textContent = entry.name;
+    li.title = entry.name;
+    li.addEventListener('click', () => loadQueueIndex(i, isPlaying && playMode === 'file'));
+    el.queueList.appendChild(li);
+  });
+  if (el.queueWrap) el.queueWrap.hidden = queue.length < 2;
+  if (el.queueCount) el.queueCount.textContent = queue.length > 1 ? `Queue · ${queue.length} tracks` : 'Queue';
+  updateQueueButtons();
+}
+
+function updateQueueUI() {
+  if (el.queueList) [...el.queueList.children].forEach((li, i) => li.classList.toggle('current', i === queueIndex));
+  updateQueueButtons();
+}
+
+function updateQueueButtons() {
+  const multi = queue.length > 1;
+  if (el.btnPrev) el.btnPrev.disabled = !multi;
+  if (el.btnNext) el.btnNext.disabled = !multi;
 }
 
 /** @param {Channel} ch */
@@ -661,6 +781,12 @@ function syncTick() {
   if (!seeking && durationSec > 0) {
     el.seek.value = String(Math.round((base / durationSec) * 1000));
     el.timeCurrent.textContent = fmtTime(base);
+  }
+  // End of track → advance the queue (or stop). Guarded so it fires once, and held
+  // until the next track is fully loaded to avoid a double-skip during the load.
+  if (durationSec > 0 && ref.audio.ended && !advancing) {
+    advancing = true;
+    nextTrack(true).finally(() => { advancing = false; });
   }
 }
 setInterval(syncTick, 250);
@@ -1479,6 +1605,32 @@ el.btnAutoSync.addEventListener('click', autoSync);
 el.btnAutoSyncUndo.addEventListener('click', undoAutoSync);
 el.btnPlay.addEventListener('click', togglePlay);
 el.btnStop.addEventListener('click', stop);
+if (el.btnPrev) el.btnPrev.addEventListener('click', () => prevTrack());
+if (el.btnNext) el.btnNext.addEventListener('click', () => nextTrack(false));
+if (el.btnShuffle) el.btnShuffle.addEventListener('click', () => {
+  shuffle = !shuffle;
+  shufflePlayed = new Set(queueIndex >= 0 ? [queueIndex] : []); // fresh pass from here
+  el.btnShuffle.setAttribute('aria-pressed', String(shuffle));
+  el.btnShuffle.classList.toggle('on', shuffle);
+  setStatus(`Shuffle ${shuffle ? 'on' : 'off'}.`);
+});
+if (el.btnRepeat) el.btnRepeat.addEventListener('click', () => {
+  repeatMode = repeatMode === 'off' ? 'all' : (repeatMode === 'all' ? 'one' : 'off');
+  el.btnRepeat.dataset.mode = repeatMode;
+  el.btnRepeat.classList.toggle('on', repeatMode !== 'off');
+  el.btnRepeat.textContent = repeatMode === 'one' ? '🔂' : '🔁';
+  el.btnRepeat.title = `Repeat: ${repeatMode}`;
+  setStatus(`Repeat: ${repeatMode}.`);
+});
+// Spacebar = play/pause (file mode), when not typing/on a control and the
+// visualizer is closed. Leaving BUTTON/INPUT alone keeps native Space activation.
+document.addEventListener('keydown', (e) => {
+  if (!el.vizOverlay.hidden) return;
+  if (e.code !== 'Space') return;
+  const tag = (e.target && e.target.tagName) || '';
+  if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA' || tag === 'BUTTON') return;
+  if (mode === 'file' && currentObjectUrl) { e.preventDefault(); togglePlay(); }
+});
 el.btnRescan.addEventListener('click', scanDevices);
 el.btnModeFile.addEventListener('click', () => setMode('file'));
 el.btnModeLive.addEventListener('click', () => setMode('live'));

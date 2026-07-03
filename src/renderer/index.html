@@ -74,6 +74,18 @@
                   <input type="range" id="seek" class="seekbar" min="0" max="1000" value="0" step="1" disabled />
                   <div class="seek-times"><span id="timeCurrent">0:00</span><span id="timeTotal">0:00</span></div>
                 </div>
+                <div class="queue" id="queueWrap" hidden>
+                  <div class="queue-head">
+                    <span id="queueCount">Queue</span>
+                    <div class="queue-ctl">
+                      <button id="btnShuffle" class="q-btn" title="Shuffle" aria-pressed="false">🔀</button>
+                      <button id="btnRepeat" class="q-btn" title="Repeat: off" data-mode="off">🔁</button>
+                      <button id="btnPrev" class="q-btn" title="Previous" aria-label="Previous track">⏮</button>
+                      <button id="btnNext" class="q-btn" title="Next" aria-label="Next track">⏭</button>
+                    </div>
+                  </div>
+                  <ol class="queue-list" id="queueList"></ol>
+                </div>
               </div>
 
               <!-- LIVE transport -->
@@ -95,7 +107,7 @@
 
               <!-- shared transport controls -->
               <div class="tp-buttons" id="tpButtons">
-                <button id="btnOpen" class="tp-open"><span class="ico-folder" aria-hidden="true"></span>Open file</button>
+                <button id="btnOpen" class="tp-open"><span class="ico-folder" aria-hidden="true"></span>Open files</button>
                 <button id="btnPlay" class="tp-play" title="Play / Pause" disabled aria-label="Play / Pause"></button>
                 <button id="btnStop" class="tp-stop" title="Stop" disabled aria-label="Stop"></button>
                 <div class="tp-status" id="tpStatus">
