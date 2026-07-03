@@ -1760,6 +1760,8 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') closeVisualizer();
   else if (e.key === 'ArrowRight') { e.preventDefault(); visualizer && visualizer.nextScene(); }
   else if (e.key === 'ArrowLeft') { e.preventDefault(); visualizer && visualizer.prevScene(); }
+  else if (e.key === 'ArrowUp') { e.preventDefault(); visualizer && visualizer.cycleTour && visualizer.cycleTour(1); }
+  else if (e.key === 'ArrowDown') { e.preventDefault(); visualizer && visualizer.cycleTour && visualizer.cycleTour(-1); }
 });
 el.btnAutoSync.addEventListener('click', autoSync);
 el.btnAutoSyncUndo.addEventListener('click', undoAutoSync);

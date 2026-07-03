@@ -1,7 +1,7 @@
 'use strict';
 
 import { SCENES, pickNextScene, FIRST_SCENE } from './journey-scenes.js';
-import { RIDE_ACTS } from './ride-acts.js';
+import { TOURS } from './ride-acts.js';
 
 /**
  * Audio-reactive visualizer: flow-field drifting particles + pulsing sound rings
@@ -83,7 +83,14 @@ const J = { ZNEAR: 0.5, ZFAR: 26, ZFOG0: 9 };
 const RIDE = { ZN: 0.6, ZF: 30, ZFOG: 12 };
 // Which acts suit which energy (0 = calm … 1 = banger) — steers ride act selection
 // so a ballad lands on Aurora/Star Rail and a drop lands on Wormhole/Tunnel.
-const ACT_ENERGY = { starcruise: 0.5, nebula: 0.3, galaxy: 0.52, wormhole: 0.45, wormtransit: 0.62, pulsar: 0.72, blackhole: 0.82, supernova: 0.95 };
+const ACT_ENERGY = {
+  // Cosmos
+  starcruise: 0.5, nebula: 0.3, galaxy: 0.52, wormhole: 0.45, wormtransit: 0.62, pulsar: 0.72, blackhole: 0.82, supernova: 0.95,
+  // Neon Drive
+  tunnel: 0.7, terrain: 0.5, city: 0.7, rainy: 0.4,
+  // Wilds
+  forest: 0.35, aurora: 0.3, space: 0.3,
+};
 
 // Critically-damped smoothing — eases a value toward a target with no overshoot.
 // Returns [newX, newV]. tau = approx time (s) to cover ~63% of the distance.
@@ -164,8 +171,14 @@ export class Visualizer {
     }
 
     // Ride system (the continuous generative rollercoaster).
+    // Tours: themed sets of acts for different genres; auto-selected by BPM (with
+    // ↑/↓ manual override). Cosmos = techno/high-BPM.
+    this.tourIdx = 0;
+    this.tour = TOURS[0];
+    this.autoTour = true;       // pick the tour from the detected tempo
+    this._tourTime = 0;         // seconds in the current tour (switch hysteresis)
     this.actIdx = 0;
-    this.actObj = RIDE_ACTS[0];
+    this.actObj = this.tour.acts[0];
     this.prevActObj = null;
     this.actT = 0;
     this.actDur = 22;
@@ -742,9 +755,10 @@ export class Visualizer {
 
   /** Warp into the next/prev act (manual ← / → or the auto-timeline). */
   _nextAct(dir, warp, target) {
+    const acts = this.tour.acts;
     this.prevActObj = this.actObj;
-    this.actIdx = (target != null) ? target : (this.actIdx + dir + RIDE_ACTS.length) % RIDE_ACTS.length;
-    this.actObj = RIDE_ACTS[this.actIdx];
+    this.actIdx = (target != null) ? target : (this.actIdx + dir + acts.length) % acts.length;
+    this.actObj = acts[this.actIdx];
     this.sprites = this.actObj.colors.map((c) => makeGlowSprite(c[0], c[1], c[2]));
     this.actT = 0;
     this.actBlend = warp ? 0 : 1;
@@ -754,11 +768,41 @@ export class Visualizer {
     if (warp) { this.rideSurge += 0.6; this.rideFlash = Math.max(this.rideFlash, 0.3); }
   }
 
+  /** Which tour best fits the music right now (Cosmos = techno / high BPM). Sticks
+   *  with the current tour unless another is a clear (>10 BPM) better match, so it
+   *  doesn't bounce at genre boundaries or on half/double-tempo flips. */
+  _desiredTour() {
+    const bpm = (this.beatConf > 0.4 && this.bpm) ? this.bpm : (60 + this.rideIntensity * 130);
+    let bi = this.tourIdx; let bd = Math.abs(bpm - TOURS[this.tourIdx].bpm);
+    for (let i = 0; i < TOURS.length; i++) {
+      const d = Math.abs(bpm - TOURS[i].bpm);
+      if (d < bd - 10) { bd = d; bi = i; }
+    }
+    return bi;
+  }
+
+  /** Switch to a tour and warp into one of its acts (blends from the current act). */
+  _setTour(idx, warp) {
+    const n = TOURS.length; idx = ((idx % n) + n) % n;
+    if (idx === this.tourIdx) return;
+    this.tourIdx = idx; this.tour = TOURS[idx];
+    this._tourTime = 0; this._actHist = [];
+    this.actIdx = 0;                         // valid index for the new (smaller) tour
+    this._nextAct(1, warp, this._pickNextAct());
+  }
+
+  /** Manual tour cycle (↑/↓ in the visualizer) — pins the choice (auto off). */
+  cycleTour(dir) {
+    this.autoTour = false;
+    this._setTour(this.tourIdx + dir, true);
+    this.rideFlash = Math.max(this.rideFlash, 0.4);
+  }
+
   /** Pick the next act weighted toward the song's current energy, avoiding the
    *  current act and recently-played ones — so the ride never repeats the same
    *  fixed loop, and calm passages land on calm worlds, drops on the bangers. */
   _pickNextAct() {
-    const acts = RIDE_ACTS; const cur = this.actIdx;
+    const acts = this.tour.acts; const cur = this.actIdx;
     const hist = this._actHist || (this._actHist = []);
     // Narrative chain: the exterior wormhole naturally dives into its transit.
     const follow = { wormhole: 'wormtransit' };
@@ -825,9 +869,15 @@ export class Visualizer {
     if (this.beatThisFrame && this.kick > 0.5 && this.rideRings.length < 12) this.rideRings.push({ z: RIDE.ZFOG, life: 1 });
 
     // Act timeline (auto-advance once the cross-fade has settled).
-    this.actT += dt;
+    this.actT += dt; this._tourTime += dt;
     if (this.actBlend < 1) this.actBlend = Math.min(1, this.actBlend + dt / 1.4);
-    if (this.actT > this.actDur && this.actBlend >= 1) this._nextAct(1, true, this._pickNextAct());
+    if (this.actT > this.actDur && this.actBlend >= 1) {
+      // Auto-pick the tour by tempo (with a dwell so it doesn't thrash), else just
+      // advance to the next act within the current tour.
+      const want = this.autoTour && this._tourTime > 45 ? this._desiredTour() : this.tourIdx;
+      if (want !== this.tourIdx) this._setTour(want, true);
+      else this._nextAct(1, true, this._pickNextAct());
+    }
     this.rideFlash *= 0.92;
   }
 
@@ -954,6 +1004,6 @@ export class Visualizer {
     ctx.font = '600 12px ui-monospace, "SF Mono", Menlo, monospace';
     ctx.fillStyle = 'rgba(255,255,255,0.5)';
     const showBpm = this.beatConf > 0.4 && this.bpm;
-    ctx.fillText((showBpm ? `${Math.round(this.bpm)} BPM · ` : '') + `RIDE · ${cur.name}`, 24, H - 24);
+    ctx.fillText((showBpm ? `${Math.round(this.bpm)} BPM · ` : '') + `${this.tour.name} · ${cur.name}`, 24, H - 24);
   }
 }
