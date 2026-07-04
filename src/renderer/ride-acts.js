@@ -667,6 +667,27 @@ const COSMOS = [
         this._desert = [[22, 12, 22], [24, 30, 13], [23, 45, 13], [-24, 20, 12], [-25, 133, 20], [40, 87, 16], [32, 55, 12], [37, -112, 10], [-26, -68, 9], [27, 71, 8]];
       }
       const sub = [cx + sun[0] * Rp, cy - sun[1] * Rp];
+      // ---- the Moon, orbiting (drawn behind Earth on the far half, in front on the near half) ----
+      if (this._moon === undefined) this._moon = 0;
+      this._moon += 0.0016 + R.speed * 0.001; const ma = this._moon;
+      const MD = Rp * 2.15; const mR = Rp * 0.25;
+      const mx = cx + Math.cos(ma) * MD; const my = cy - Math.sin(ma) * MD * 0.34; const mz = -Math.sin(ma);
+      const drawMoon = () => {
+        ctx.save(); ctx.globalAlpha = A; ctx.globalCompositeOperation = 'source-over';
+        const mlx = mx + sun[0] * mR * 0.7; const mly = my - sun[1] * mR * 0.7;
+        const g = ctx.createRadialGradient(mlx, mly, mR * 0.1, mx, my, mR * 1.35);
+        g.addColorStop(0, 'rgb(206,203,196)'); g.addColorStop(0.5, 'rgb(120,117,110)'); g.addColorStop(0.85, 'rgb(44,43,44)'); g.addColorStop(1, 'rgb(20,20,22)');
+        ctx.fillStyle = g; ctx.beginPath(); ctx.arc(mx, my, mR, 0, 6.2832); ctx.fill();
+        ctx.beginPath(); ctx.arc(mx, my, mR, 0, 6.2832); ctx.clip();
+        const mcr = [[-0.32, -0.22, 0.24], [0.28, 0.12, 0.17], [0.06, 0.36, 0.14], [-0.16, 0.32, 0.11], [0.36, -0.32, 0.13], [-0.42, 0.16, 0.1], [0.15, -0.15, 0.09]];
+        for (const c of mcr) {
+          const ccx = mx + c[0] * mR; const ccy = my + c[1] * mR; const crr = c[2] * mR;
+          const cg = ctx.createRadialGradient(ccx, ccy, 0, ccx, ccy, crr);
+          cg.addColorStop(0, 'rgba(58,56,52,0.55)'); cg.addColorStop(0.7, 'rgba(80,78,74,0.2)'); cg.addColorStop(1, 'rgba(80,78,74,0)');
+          ctx.fillStyle = cg; ctx.beginPath(); ctx.arc(ccx, ccy, crr, 0, 6.2832); ctx.fill();
+        }
+        ctx.restore();
+      };
       // stars + atmosphere halo
       ctx.globalCompositeOperation = 'lighter';
       starfield(R, 80, [cx, cy, Rp * 1.16]);
@@ -675,6 +696,7 @@ const COSMOS = [
       ah.addColorStop(0.7, 'rgba(90,160,255,' + (0.14 * A).toFixed(3) + ')');
       ah.addColorStop(1, 'rgba(70,140,255,0)');
       ctx.fillStyle = ah; ctx.beginPath(); ctx.arc(cx, cy, Rp * 1.32, 0, 6.2832); ctx.fill();
+      if (mz < 0) drawMoon(); // far half of the orbit → behind the Earth
       // ---- globe (clipped) ----
       ctx.save(); ctx.globalAlpha = A;
       ctx.beginPath(); ctx.arc(cx, cy, Rp, 0, 6.2832); ctx.clip();
@@ -688,14 +710,24 @@ const COSMOS = [
         const cp = [];
         for (let i = 0; i < vs.length; i++) {
           const a = vs[i]; const b = vs[(i + 1) % vs.length]; const ai = a[2] > 0; const bi = b[2] > 0;
-          if (ai) cp.push(a);
-          if (ai !== bi) { const t = a[2] / (a[2] - b[2]); cp.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, 0]); }
+          if (ai) cp.push([a[0], a[1], false]);
+          if (ai !== bi) { const t = a[2] / (a[2] - b[2]); let ix = a[0] + (b[0] - a[0]) * t; let iy = a[1] + (b[1] - a[1]) * t; const m = Math.hypot(ix, iy) || 1; cp.push([ix / m, iy / m, true]); }
         }
         if (cp.length < 3) continue;
         const clat = this._lc[li];
         ctx.fillStyle = (clat > 62 || clat < -58) ? 'rgb(226,232,240)' : 'rgb(74,100,58)';
         ctx.beginPath();
-        for (let i = 0; i < cp.length; i++) { const sx = cx + cp[i][0] * Rp; const sy = cy - cp[i][1] * Rp; if (i === 0) ctx.moveTo(sx, sy); else ctx.lineTo(sx, sy); }
+        for (let i = 0; i < cp.length; i++) {
+          const cur = cp[i]; const nxt = cp[(i + 1) % cp.length];
+          const sx = cx + cur[0] * Rp; const sy = cy - cur[1] * Rp;
+          if (i === 0) ctx.moveTo(sx, sy); else ctx.lineTo(sx, sy);
+          // Both endpoints on the limb → follow the horizon ARC, not a straight chord.
+          if (cur[2] && nxt[2]) {
+            const s0 = Math.atan2(-cur[1], cur[0]); const s1 = Math.atan2(-nxt[1], nxt[0]);
+            let d = s1 - s0; while (d > Math.PI) d -= 6.2832; while (d < -Math.PI) d += 6.2832;
+            ctx.arc(cx, cy, Rp, s0, s0 + d, d < 0);
+          }
+        }
         ctx.closePath(); ctx.fill();
       }
       // desert tinting (tan over the green land in arid regions)
@@ -748,6 +780,7 @@ const COSMOS = [
       rim.addColorStop(0.82, 'rgba(120,180,255,' + (0.12 * A).toFixed(3) + ')');
       rim.addColorStop(1, 'rgba(150,200,255,' + (0.3 * A).toFixed(3) + ')');
       ctx.fillStyle = rim; ctx.beginPath(); ctx.arc(cx, cy, Rp * 1.02, 0, 6.2832); ctx.fill();
+      if (mz >= 0) drawMoon(); // near half of the orbit → in front of the Earth
       ctx.globalCompositeOperation = 'source-over';
     },
   },
