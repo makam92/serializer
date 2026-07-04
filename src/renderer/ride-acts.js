@@ -620,8 +620,8 @@ const COSMOS = [
       const cx = R.cx; const cy = R.cy; const Rp = Math.min(W, H) * 0.3; const DEG = Math.PI / 180;
       if (this._er === undefined) this._er = 0;
       this._er += 0.0011 + R.speed * 0.0014; const rot = this._er;
-      const tilt = 0.35; const ct = Math.cos(tilt); const st = Math.sin(tilt);
-      const sm = Math.hypot(0.34, 0.22, 0.91); const sun = [0.34 / sm, 0.22 / sm, 0.91 / sm]; // mostly front → day side faces us
+      const tilt = 0.06; const ct = Math.cos(tilt); const st = Math.sin(tilt); // near straight-on so BOTH poles show
+      const sm = Math.hypot(0.40, 0.06, 0.915); const sun = [0.40 / sm, 0.06 / sm, 0.915 / sm]; // frontal + level → both poles lit
       const toView = (lonr, latr) => {
         const cl = Math.cos(latr);
         const x = cl * Math.sin(lonr + rot); const y = Math.sin(latr); const z = cl * Math.cos(lonr + rot);
@@ -665,10 +665,14 @@ const COSMOS = [
         this._lc = LAND.map((ring) => { let s = 0; for (const p of ring) s += p[1]; return s / ring.length; });
         // major deserts [lat, lon, radiusDeg] — tinted tan over the green land
         this._desert = [[22, 12, 22], [24, 30, 13], [23, 45, 13], [-24, 20, 12], [-25, 133, 20], [40, 87, 16], [32, 55, 12], [37, -112, 10], [-26, -68, 9], [27, 71, 8]];
+        // north + south polar ice caps as latitude-ring "caps" (boundary parallel at ±70°)
+        this._caps = [[], []];
+        for (let a = 0; a < 48; a++) { this._caps[0].push([(a / 48) * 360 - 180, 66]); this._caps[1].push([(a / 48) * 360 - 180, -66]); }
       }
       const sub = [cx + sun[0] * Rp, cy - sun[1] * Rp];
       // ---- the Moon, orbiting (drawn behind Earth on the far half, in front on the near half) ----
-      if (this._moon === undefined) { this._moon = 0; this._mspin = 0; }
+      if (this._moon === undefined) this._moon = 0;
+      if (this._mspin === undefined) this._mspin = 0;
       this._moon += 0.0016 + R.speed * 0.001; const ma = this._moon;
       this._mspin += 0.004 + R.speed * 0.002;                  // the Moon turns on its axis
       const MD = Rp * 2.15; const mR = Rp * 0.25;
@@ -765,10 +769,28 @@ const COSMOS = [
         g.addColorStop(0, 'rgba(202,178,122,0.5)'); g.addColorStop(0.6, 'rgba(198,170,114,0.26)'); g.addColorStop(1, 'rgba(198,170,114,0)');
         ctx.fillStyle = g; ctx.beginPath(); ctx.arc(sx, sy, rr, 0, 6.2832); ctx.fill();
       }
-      // arctic sea-ice cap (not in the land data)
-      const np = toView(0, 1.5);
-      if (np[2] > 0) { const sx = cx + np[0] * Rp; const sy = cy - np[1] * Rp; const g = ctx.createRadialGradient(sx, sy, 0, sx, sy, Rp * 0.34);
-        g.addColorStop(0, 'rgba(226,234,244,0.9)'); g.addColorStop(1, 'rgba(210,224,240,0)'); ctx.fillStyle = g; ctx.beginPath(); ctx.arc(sx, sy, Rp * 0.34, 0, 6.2832); ctx.fill(); }
+      // polar ice caps (north + south) — filled spherical caps via the same limb-arc clip
+      ctx.fillStyle = 'rgb(236,242,250)';
+      for (let ci = 0; ci < this._caps.length; ci++) {
+        const ring = this._caps[ci];
+        const vs = new Array(ring.length);
+        for (let i = 0; i < ring.length; i++) vs[i] = toView(ring[i][0] * DEG, ring[i][1] * DEG);
+        const cp = [];
+        for (let i = 0; i < vs.length; i++) {
+          const a = vs[i]; const b = vs[(i + 1) % vs.length]; const ai = a[2] > 0; const bi = b[2] > 0;
+          if (ai) cp.push([a[0], a[1], false]);
+          if (ai !== bi) { const t = a[2] / (a[2] - b[2]); let ix = a[0] + (b[0] - a[0]) * t; let iy = a[1] + (b[1] - a[1]) * t; const m = Math.hypot(ix, iy) || 1; cp.push([ix / m, iy / m, true]); }
+        }
+        if (cp.length < 3) continue;
+        ctx.beginPath();
+        for (let i = 0; i < cp.length; i++) {
+          const cur = cp[i]; const nxt = cp[(i + 1) % cp.length];
+          const sx = cx + cur[0] * Rp; const sy = cy - cur[1] * Rp;
+          if (i === 0) ctx.moveTo(sx, sy); else ctx.lineTo(sx, sy);
+          if (cur[2] && nxt[2]) { const s0 = Math.atan2(-cur[1], cur[0]); const s1 = Math.atan2(-nxt[1], nxt[0]); let d = s1 - s0; while (d > Math.PI) d -= 6.2832; while (d < -Math.PI) d += 6.2832; ctx.arc(cx, cy, Rp, s0, s0 + d, d < 0); }
+        }
+        ctx.closePath(); ctx.fill();
+      }
       // clouds (lit; drift slightly faster)
       for (let i = 0; i < this._cloud.length; i++) {
         const C = this._cloud[i]; const v = toView(C[0] + this._er * 0.15, C[1]); if (v[2] <= 0.05) continue;
