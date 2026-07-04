@@ -809,64 +809,81 @@ const COSMOS = [
     },
   },
   {
-    // The COSMIC WEB — the largest-scale structure of the universe. Galaxy clusters
-    // sit at the nodes; luminous filaments of gas + dark matter bridge them across
-    // vast voids. A cosmic sibling to the "Latent Space" self-portrait: matter streams
-    // ALONG the filaments into the clusters, and a cluster now and then IGNITES like a
-    // quasar firing. Cool-violet filaments, warm cluster cores, nebular haze, deep stars.
+    // The COSMIC WEB — the largest-scale structure of the universe, built on the same
+    // bones as the "Latent Space" self-portrait: an evenly-woven mesh where every galaxy
+    // is laced to its nearest neighbours. Some nodes are superclusters (warm cores with
+    // nebular haze); filaments of gas + dark matter bridge them all. Waves of structure
+    // light the web, matter streams along the lit filaments, and a supercluster now and
+    // then IGNITES like a quasar (bloom + bipolar jets). Cool-violet web, deep starfield.
     id: 'cosmicweb', name: 'Cosmic Web', hue: 255, bg: [4, 3, 12],
     colors: [[170, 190, 255], [255, 225, 180], [230, 150, 255]],
     draw(R) {
       const ctx = R.ctx; const W = R.W; const H = R.H; const A = R.alpha; const k = R.kick || 0;
       const cx = R.cx; const cy = R.cy; const MIN = Math.min(W, H); const R0 = MIN * 0.42;
 
+      // ---- prebake: an even shell of galaxies + the web of filaments between them ----
       if (!this._built) {
-        // ---- superclusters, galaxies, filaments ----
-        const rv = () => { let x = Math.random() * 2 - 1, y = Math.random() * 2 - 1, z = Math.random() * 2 - 1; const m = Math.hypot(x, y, z) || 1; const r = Math.pow(Math.random(), 0.5); return [x / m * r, y / m * r, z / m * r]; };
-        const NC = 14; const clusters = [];
-        for (let c = 0; c < NC; c++) clusters.push({ p: rv(), mass: 0.5 + Math.random() * 0.5, ph: Math.random() * 6.2832 });
-        const nodes = [];
-        // galaxies clustered around each supercluster (with voids between)
-        for (let c = 0; c < NC; c++) {
-          const cnt = 7 + (Math.random() * 9 | 0);
-          for (let g = 0; g < cnt; g++) {
-            const o = [(Math.random() * 2 - 1), (Math.random() * 2 - 1), (Math.random() * 2 - 1)];
-            const s = 0.06 + Math.random() * 0.14;
-            nodes.push({ p: [clusters[c].p[0] + o[0] * s, clusters[c].p[1] + o[1] * s, clusters[c].p[2] + o[2] * s], b: 0.35 + Math.random() * 0.5, cl: c, ph: Math.random() * 6.2832 });
-          }
+        const N = 190; const nodes = [];
+        const GA = Math.PI * (3 - Math.sqrt(5));                 // golden angle → even shell
+        for (let i = 0; i < N; i++) {
+          const tt = (i + 0.5) / N; const y = 1 - 2 * tt; const rr = Math.sqrt(Math.max(0, 1 - y * y)); const th = GA * i;
+          const u = [Math.cos(th) * rr, y, Math.sin(th) * rr];
+          const rad = (i % 4 === 0) ? (0.3 + Math.random() * 0.45) : (0.82 + Math.random() * 0.18);   // some pulled inward for depth
+          const core = (i % 12 === 0);                            // ~16 superclusters
+          nodes.push({ p: [u[0] * rad, u[1] * rad, u[2] * rad], u, ph: Math.random() * 6.2832, b: core ? (0.7 + Math.random() * 0.3) : (0.3 + Math.random() * 0.4), core });
         }
-        // a few lonely void galaxies
-        for (let g = 0; g < 24; g++) nodes.push({ p: rv(), b: 0.2 + Math.random() * 0.3, cl: -1, ph: Math.random() * 6.2832 });
-        // main filaments: each supercluster bridges to its 2 nearest neighbours
-        const fil = []; const seen = new Set();
-        for (let i = 0; i < NC; i++) {
+        // filaments: each galaxy to its 3 nearest neighbours (deduped) → a full mesh
+        const edges = []; const seen = new Set();
+        for (let i = 0; i < N; i++) {
           const d = [];
-          for (let j = 0; j < NC; j++) if (j !== i) { const a = clusters[i].p, b = clusters[j].p; const dx = a[0] - b[0], dy = a[1] - b[1], dz = a[2] - b[2]; d.push([dx * dx + dy * dy + dz * dz, j]); }
+          for (let j = 0; j < N; j++) if (j !== i) { const a = nodes[i].p, b = nodes[j].p; const dx = a[0] - b[0], dy = a[1] - b[1], dz = a[2] - b[2]; d.push([dx * dx + dy * dy + dz * dz, j]); }
           d.sort((p, q) => p[0] - q[0]);
-          for (let n = 0; n < 2; n++) { const j = d[n][1]; const key = i < j ? i * 100 + j : j * 100 + i; if (!seen.has(key)) { seen.add(key); fil.push({ a: i, b: j, packets: [Math.random(), Math.random() + 0.5] }); } }
+          for (let n = 0; n < 3; n++) { const j = d[n][1]; const key = i < j ? i * 1000 + j : j * 1000 + i; if (!seen.has(key)) { seen.add(key); edges.push([i, j, Math.random()]); } }  // [i, j, flowPhase]
         }
         const mkS = (r, g, b) => { const s = 48; const c = document.createElement('canvas'); c.width = c.height = s; const x = c.getContext('2d'); const gr = x.createRadialGradient(s / 2, s / 2, 0, s / 2, s / 2, s / 2); gr.addColorStop(0, `rgba(${r},${g},${b},1)`); gr.addColorStop(0.35, `rgba(${r},${g},${b},0.5)`); gr.addColorStop(1, `rgba(${r},${g},${b},0)`); x.fillStyle = gr; x.fillRect(0, 0, s, s); return c; };
-        this._clusters = clusters; this._nodes = nodes; this._fil = fil;
-        this._gx = mkS(200, 215, 255); this._core = mkS(255, 232, 190); this._flow = mkS(190, 235, 255);
-        // deep background starfield (fixed on screen — infinitely far)
+        this._nodes = nodes; this._edges = edges;
+        this._gx = mkS(200, 215, 255); this._core = mkS(255, 230, 190);
         const stars = []; for (let s = 0; s < 150; s++) stars.push([Math.random() * W, Math.random() * H, 0.2 + Math.random() * 0.8, Math.random() * 6.2832]);
-        this._stars = stars; this._ign = null; this._ignT = 130; this._ay = 0; this._built = true;
+        this._stars = stars; this._waves = []; this._ign = null; this._ignT = 130; this._idle = 0; this._ay = 0;
+        this._built = true;
       }
 
-      const clusters = this._clusters; const nodes = this._nodes; const fil = this._fil; const NC = clusters.length;
+      const nodes = this._nodes; const edges = this._edges; const N = nodes.length;
 
-      // slow rotation of the whole structure
-      this._ay += 0.0012 + R.speed * 0.0014; const ay = this._ay; const ax = 0.12 + 0.1 * Math.sin(ay * 0.5);
+      // slowly turn the whole structure
+      this._ay += 0.0012 + R.speed * 0.0014; const ay = this._ay; const ax = 0.13 + 0.1 * Math.sin(ay * 0.5);
       const cay = Math.cos(ay), say = Math.sin(ay), cax = Math.cos(ax), sax = Math.sin(ax);
-      const proj = (p) => {
+
+      // waves of structure lighting up the web (spawned on beats, ≤2, plus a gentle idle one)
+      this._idle++;
+      const rv = () => { let x = Math.random() * 2 - 1, y = Math.random() * 2 - 1, z = Math.random() * 2 - 1; const m = Math.hypot(x, y, z) || 1; return [x / m, y / m, z / m]; };
+      if (R.beat && k > 0.5 && this._waves.length < 2 && this._idle > 24) { this._waves.push({ dir: rv(), pos: -1.25, spd: 0.007 + R.energy * 0.016 + k * 0.005, str: 0.7 + k * 0.4 }); this._idle = 0; }
+      if (this._waves.length === 0 && this._idle > 90) { this._waves.push({ dir: rv(), pos: -1.25, spd: 0.009, str: 0.55 }); this._idle = 0; }
+      for (let w = this._waves.length - 1; w >= 0; w--) { this._waves[w].pos += this._waves[w].spd; if (this._waves[w].pos > 1.3) this._waves.splice(w, 1); }
+      const waves = this._waves;
+
+      // per-node: screen position, depth, activation
+      const sx = new Float32Array(N), sy = new Float32Array(N), fr = new Float32Array(N), act = new Float32Array(N);
+      let maxCoreA = 0, maxCoreI = -1;
+      for (let i = 0; i < N; i++) {
+        const p = nodes[i].p;
         const x1 = p[0] * cay + p[2] * say; const z1 = -p[0] * say + p[2] * cay; const y1 = p[1];
         const y2 = y1 * cax - z1 * sax; const z2 = y1 * sax + z1 * cax;
-        return [cx + x1 * R0, cy - y2 * R0, (z2 + 1) * 0.5];
-      };
+        sx[i] = cx + x1 * R0; sy[i] = cy - y2 * R0; fr[i] = (z2 + 1) * 0.5;
+        let a = 0; const u = nodes[i].u;
+        for (let w = 0; w < waves.length; w++) { const wv = waves[w]; const dd = (u[0] * wv.dir[0] + u[1] * wv.dir[1] + u[2] * wv.dir[2]) - wv.pos; a += wv.str * Math.exp(-(dd * dd) / 0.03); }
+        if (a > 1) a = 1; act[i] = a;
+        if (nodes[i].core && a > maxCoreA) { maxCoreA = a; maxCoreI = i; }
+      }
 
-      // project superclusters
-      const cs = new Array(NC);
-      for (let c = 0; c < NC; c++) cs[c] = proj(clusters[c].p);
+      // quasar ignition — prefer an activated supercluster; else a random one
+      this._ignT--;
+      if (!this._ign && (this._ignT <= 0 || (R.beat && k > 0.9 && maxCoreA > 0.4))) {
+        let ci = (maxCoreI >= 0 && maxCoreA > 0.25) ? maxCoreI : -1;
+        if (ci < 0) { const cores = []; for (let i = 0; i < N; i++) if (nodes[i].core) cores.push(i); ci = cores[(Math.random() * cores.length) | 0]; }
+        this._ign = { i: ci, life: 1, ang: Math.random() * 6.2832 }; this._ignT = 210 + (Math.random() * 220 | 0);
+      }
+      if (this._ign) { this._ign.life -= 0.012; if (this._ign.life <= 0) this._ign = null; }
 
       ctx.save(); ctx.globalCompositeOperation = 'lighter';
 
@@ -874,76 +891,59 @@ const COSMOS = [
       for (let s = 0; s < this._stars.length; s++) {
         const st = this._stars[s]; const tw = 0.55 + 0.45 * Math.sin(st[3] + ay * 3);
         ctx.globalAlpha = st[2] * 0.5 * tw * A; ctx.fillStyle = '#cfe0ff';
-        const r = st[2] * 1.3; ctx.beginPath(); ctx.arc(st[0], st[1], r, 0, 6.2832); ctx.fill();
+        ctx.beginPath(); ctx.arc(st[0], st[1], st[2] * 1.3, 0, 6.2832); ctx.fill();
       }
       ctx.globalAlpha = 1;
 
       // nebular haze pooled at the superclusters
-      for (let c = 0; c < NC; c++) {
-        const p = cs[c]; const rr = MIN * (0.1 + 0.09 * clusters[c].mass) * (0.6 + 0.5 * p[2]);
-        const hue = 250 + (c % 2 ? 35 : -20);
-        const g = ctx.createRadialGradient(p[0], p[1], 0, p[0], p[1], rr);
-        g.addColorStop(0, `hsla(${hue},80%,62%,${(0.06 * (0.5 + p[2]) * A).toFixed(3)})`); g.addColorStop(1, `hsla(${hue},80%,55%,0)`);
-        ctx.fillStyle = g; ctx.beginPath(); ctx.arc(p[0], p[1], rr, 0, 6.2832); ctx.fill();
+      for (let i = 0; i < N; i++) {
+        if (!nodes[i].core) continue; const f = fr[i]; const rr = MIN * (0.07 + 0.05 * nodes[i].b) * (0.6 + 0.5 * f);
+        const hue = 250 + (((i / 12) | 0) % 2 ? 32 : -18);
+        const g = ctx.createRadialGradient(sx[i], sy[i], 0, sx[i], sy[i], rr);
+        g.addColorStop(0, `hsla(${hue},80%,62%,${(0.06 * (0.5 + f) * A).toFixed(3)})`); g.addColorStop(1, `hsla(${hue},80%,55%,0)`);
+        ctx.fillStyle = g; ctx.beginPath(); ctx.arc(sx[i], sy[i], rr, 0, 6.2832); ctx.fill();
       }
 
-      // filaments (gas bridges) + matter streaming along them into the clusters
-      const flowSpd = 0.004 + R.energy * 0.01;
-      for (let f = 0; f < fil.length; f++) {
-        const F = fil[f]; const a = cs[F.a], b = cs[F.b]; const depth = (a[2] + b[2]) * 0.5;
-        // soft gas glow (wide, dim) then a brighter core line → reads as a filament, not a wire
-        ctx.strokeStyle = `hsla(258,85%,60%,${((0.05 + 0.06 * depth) * A).toFixed(3)})`; ctx.lineWidth = 4 + 6 * depth;
-        ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
-        ctx.strokeStyle = `hsla(246,80%,74%,${((0.13 + 0.16 * depth) * A).toFixed(3)})`; ctx.lineWidth = 0.8 + 1.3 * depth;
-        ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
-        // flow packets (matter streaming into the clusters)
-        for (let m = 0; m < F.packets.length; m++) {
-          F.packets[m] += flowSpd; if (F.packets[m] > 1) F.packets[m] -= 1;
-          const t = F.packets[m]; const px = a[0] + (b[0] - a[0]) * t; const py = a[1] + (b[1] - a[1]) * t;
-          const glow = Math.sin(t * Math.PI); // fade in/out at the ends
-          const sz = MIN * (0.0075 + 0.005 * depth) * (0.6 + 0.8 * glow);
-          ctx.globalAlpha = (0.5 + 0.45 * depth) * glow * A; ctx.drawImage(this._flow, px - sz, py - sz, sz * 2, sz * 2);
-        }
-      }
-      ctx.globalAlpha = 1;
-
-      // galaxies
-      for (let i = 0; i < nodes.length; i++) {
-        const p = proj(nodes[i].p); const f = p[2]; const tw = 0.7 + 0.3 * Math.sin(nodes[i].ph + ay * 2.4);
-        const sz = MIN * (0.0032 + 0.004 * nodes[i].b) * (0.6 + 0.7 * f) * (1 + k * 0.25 * (nodes[i].cl >= 0 ? 1 : 0));
-        ctx.globalAlpha = Math.min(0.9, (0.14 + 0.7 * nodes[i].b * tw) * (0.4 + 0.6 * f)) * A;
-        ctx.drawImage(this._gx, p[0] - sz, p[1] - sz, sz * 2, sz * 2);
+      // filaments (the web) — brighter where a wave of structure is crossing; matter
+      // streams along the lit ones toward the clusters.
+      const flowSpd = 0.005 + R.energy * 0.01;
+      for (let e = 0; e < edges.length; e++) {
+        const i = edges[e][0], j = edges[e][1]; const aa = act[i] > act[j] ? act[i] : act[j]; const f = (fr[i] + fr[j]) * 0.5;
+        const al = (0.035 + 0.32 * aa) * (0.4 + 0.6 * f) * A; if (al < 0.008) continue;
+        ctx.strokeStyle = `hsla(${(256 - aa * 40).toFixed(0)},82%,${(64 + aa * 22).toFixed(0)}%,${al.toFixed(3)})`;
+        ctx.lineWidth = 0.7 + 1.3 * aa; ctx.beginPath(); ctx.moveTo(sx[i], sy[i]); ctx.lineTo(sx[j], sy[j]); ctx.stroke();
+        edges[e][2] += flowSpd; if (edges[e][2] > 1) edges[e][2] -= 1;
+        if (aa > 0.14) { const t = edges[e][2]; const glow = Math.sin(t * Math.PI) * aa; if (glow > 0.06) { const px = sx[i] + (sx[j] - sx[i]) * t, py = sy[i] + (sy[j] - sy[i]) * t; const sz = MIN * 0.005 * (0.6 + 0.9 * glow); ctx.globalAlpha = (0.35 + 0.5 * f) * glow * A; ctx.drawImage(this._gx, px - sz, py - sz, sz * 2, sz * 2); ctx.globalAlpha = 1; } }
       }
 
-      // supercluster cores (warm, pulse gently on the beat)
-      for (let c = 0; c < NC; c++) {
-        const p = cs[c]; const f = p[2]; const sz = MIN * (0.008 + 0.012 * clusters[c].mass) * (0.6 + 0.7 * f) * (1 + k * 0.35);
-        ctx.globalAlpha = Math.min(0.95, (0.4 + 0.4 * clusters[c].mass) * (0.4 + 0.6 * f)) * A;
-        ctx.drawImage(this._core, p[0] - sz, p[1] - sz, sz * 2, sz * 2);
+      // galaxies (cool) + superclusters (warm, bigger); brighten + warm where a wave passes
+      for (let i = 0; i < N; i++) {
+        const f = fr[i]; const a = act[i]; const nd = nodes[i]; const tw = 0.65 + 0.35 * Math.sin(nd.ph + ay * 2.3);
+        const warm = nd.core || a > 0.6;
+        const bright = (nd.core ? 0.4 : 0.12) + 0.9 * a + 0.14 * nd.b * tw;
+        const sz = MIN * (nd.core ? 0.007 : 0.0032) * (1 + (nd.core ? 0.8 : 1.5) * a) * (0.6 + 0.7 * f) + MIN * 0.0026 * nd.b;
+        ctx.globalAlpha = Math.min(0.95, bright * (0.4 + 0.6 * f)) * A;
+        ctx.drawImage(warm ? this._core : this._gx, sx[i] - sz, sy[i] - sz, sz * 2, sz * 2);
       }
       ctx.globalAlpha = 1;
 
-      // cluster ignition — a quasar fires: brilliant bloom + bipolar jets, then fades
-      this._ignT--;
-      if (!this._ign && (this._ignT <= 0 || (R.beat && k > 0.9))) { this._ign = { c: (Math.random() * NC) | 0, life: 1, ang: Math.random() * 6.2832 }; this._ignT = 220 + (Math.random() * 240 | 0); }
+      // a supercluster fires: brilliant bloom + bipolar relativistic jets, then fades
       if (this._ign) {
-        const p = cs[this._ign.c]; const life = this._ign.life; const ease = life * life * (3 - 2 * life);
-        // bipolar relativistic jets
+        const i = this._ign.i; const life = this._ign.life; const ease = life * life * (3 - 2 * life);
         const jl = MIN * 0.16 * ease; const ca = Math.cos(this._ign.ang), sa = Math.sin(this._ign.ang);
         for (let s = -1; s <= 1; s += 2) {
-          const gx = ctx.createLinearGradient(p[0], p[1], p[0] + ca * jl * s, p[1] + sa * jl * s);
+          const gx = ctx.createLinearGradient(sx[i], sy[i], sx[i] + ca * jl * s, sy[i] + sa * jl * s);
           gx.addColorStop(0, `hsla(200,95%,85%,${(0.5 * ease * A).toFixed(3)})`); gx.addColorStop(1, 'hsla(210,95%,75%,0)');
-          ctx.strokeStyle = gx; ctx.lineWidth = 2.4 * ease + 0.5; ctx.beginPath(); ctx.moveTo(p[0], p[1]); ctx.lineTo(p[0] + ca * jl * s, p[1] + sa * jl * s); ctx.stroke();
+          ctx.strokeStyle = gx; ctx.lineWidth = 2.4 * ease + 0.5; ctx.beginPath(); ctx.moveTo(sx[i], sy[i]); ctx.lineTo(sx[i] + ca * jl * s, sy[i] + sa * jl * s); ctx.stroke();
         }
-        const rr = MIN * (0.02 + 0.07 * ease); const bl = ctx.createRadialGradient(p[0], p[1], 0, p[0], p[1], rr);
+        const rr = MIN * (0.02 + 0.07 * ease); const bl = ctx.createRadialGradient(sx[i], sy[i], 0, sx[i], sy[i], rr);
         bl.addColorStop(0, `hsla(205,95%,92%,${(0.6 * ease * A).toFixed(3)})`); bl.addColorStop(0.4, `hsla(220,90%,78%,${(0.28 * ease * A).toFixed(3)})`); bl.addColorStop(1, 'hsla(230,90%,66%,0)');
-        ctx.fillStyle = bl; ctx.beginPath(); ctx.arc(p[0], p[1], rr, 0, 6.2832); ctx.fill();
-        this._ign.life -= 0.012; if (this._ign.life <= 0) this._ign = null;
+        ctx.fillStyle = bl; ctx.beginPath(); ctx.arc(sx[i], sy[i], rr, 0, 6.2832); ctx.fill();
       }
 
       ctx.restore(); ctx.globalCompositeOperation = 'source-over';
     },
-  },
+  }
 ];
 
 // ---- CLASSIC neon + nature acts (reused for the Neon Drive & Wilds tours) ----
