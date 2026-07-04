@@ -668,34 +668,61 @@ const COSMOS = [
       }
       const sub = [cx + sun[0] * Rp, cy - sun[1] * Rp];
       // ---- the Moon, orbiting (drawn behind Earth on the far half, in front on the near half) ----
-      if (this._moon === undefined) this._moon = 0;
+      if (this._moon === undefined) { this._moon = 0; this._mspin = 0; }
       this._moon += 0.0016 + R.speed * 0.001; const ma = this._moon;
+      this._mspin += 0.004 + R.speed * 0.002;                  // the Moon turns on its axis
       const MD = Rp * 2.15; const mR = Rp * 0.25;
       const mx = cx + Math.cos(ma) * MD; const my = cy - Math.sin(ma) * MD * 0.34; const mz = -Math.sin(ma);
+      if (!this._mfeat) {
+        this._mfeat = [];
+        const maria = [[0.4, 0.35, 0.55], [-0.3, 0.25, 0.42], [0.15, -0.1, 0.4], [0.62, 0.05, 0.32], [-0.5, -0.25, 0.3], [0.05, 0.52, 0.26]];
+        for (const m of maria) this._mfeat.push([m[0], m[1], m[2], 1]); // 1 = mare (dark sea)
+        for (let i = 0; i < 46; i++) this._mfeat.push([Math.random() * 6.2832, (Math.random() - 0.5) * 2.7, 0.05 + Math.random() * 0.13, 0]); // 0 = crater
+      }
       const drawMoon = () => {
+        const ms = this._mspin;
+        const mv = (lon, lat) => { const c = Math.cos(lat); return [c * Math.sin(lon + ms), Math.sin(lat), c * Math.cos(lon + ms)]; };
         ctx.save(); ctx.globalAlpha = A; ctx.globalCompositeOperation = 'source-over';
-        const mlx = mx + sun[0] * mR * 0.7; const mly = my - sun[1] * mR * 0.7;
-        const g = ctx.createRadialGradient(mlx, mly, mR * 0.1, mx, my, mR * 1.35);
-        g.addColorStop(0, 'rgb(206,203,196)'); g.addColorStop(0.5, 'rgb(120,117,110)'); g.addColorStop(0.85, 'rgb(44,43,44)'); g.addColorStop(1, 'rgb(20,20,22)');
-        ctx.fillStyle = g; ctx.beginPath(); ctx.arc(mx, my, mR, 0, 6.2832); ctx.fill();
         ctx.beginPath(); ctx.arc(mx, my, mR, 0, 6.2832); ctx.clip();
-        const mcr = [[-0.32, -0.22, 0.24], [0.28, 0.12, 0.17], [0.06, 0.36, 0.14], [-0.16, 0.32, 0.11], [0.36, -0.32, 0.13], [-0.42, 0.16, 0.1], [0.15, -0.15, 0.09]];
-        for (const c of mcr) {
-          const ccx = mx + c[0] * mR; const ccy = my + c[1] * mR; const crr = c[2] * mR;
-          const cg = ctx.createRadialGradient(ccx, ccy, 0, ccx, ccy, crr);
-          cg.addColorStop(0, 'rgba(58,56,52,0.55)'); cg.addColorStop(0.7, 'rgba(80,78,74,0.2)'); cg.addColorStop(1, 'rgba(80,78,74,0)');
-          ctx.fillStyle = cg; ctx.beginPath(); ctx.arc(ccx, ccy, crr, 0, 6.2832); ctx.fill();
+        // lit sphere (highlands), terminator toward the anti-sun side
+        const mlx = mx + sun[0] * mR; const mly = my - sun[1] * mR;
+        const g = ctx.createRadialGradient(mlx, mly, mR * 0.05, mlx, mly, mR * 2.1);
+        g.addColorStop(0, 'rgb(198,195,188)'); g.addColorStop(0.4, 'rgb(150,147,140)'); g.addColorStop(0.62, 'rgb(70,68,64)'); g.addColorStop(0.8, 'rgb(26,25,26)'); g.addColorStop(1, 'rgb(13,13,15)');
+        ctx.fillStyle = g; ctx.fillRect(mx - mR, my - mR, mR * 2, mR * 2);
+        // surface features that rotate with the Moon (day side only)
+        for (let i = 0; i < this._mfeat.length; i++) {
+          const f = this._mfeat[i]; const v = mv(f[0], f[1]); if (v[2] <= 0.05) continue;
+          const day = v[0] * sun[0] + v[1] * sun[1] + v[2] * sun[2]; if (day <= 0.02) continue;
+          const fx = mx + v[0] * mR; const fy = my - v[1] * mR; const fr = f[2] * mR * (0.4 + 0.6 * v[2]);
+          const cg = ctx.createRadialGradient(fx, fy, 0, fx, fy, fr);
+          if (f[3]) { // mare — soft dark patch
+            cg.addColorStop(0, 'rgba(42,42,48,' + (0.55 * Math.min(1, day * 2)).toFixed(3) + ')'); cg.addColorStop(0.7, 'rgba(52,52,58,0.16)'); cg.addColorStop(1, 'rgba(52,52,58,0)');
+          } else { // crater — dark floor + a bright sunlit rim
+            cg.addColorStop(0, 'rgba(58,56,52,0.5)'); cg.addColorStop(0.55, 'rgba(70,68,64,0.12)'); cg.addColorStop(0.82, 'rgba(216,213,206,' + (0.32 * day).toFixed(3) + ')'); cg.addColorStop(1, 'rgba(216,213,206,0)');
+          }
+          ctx.fillStyle = cg; ctx.beginPath(); ctx.arc(fx, fy, fr, 0, 6.2832); ctx.fill();
         }
         ctx.restore();
       };
-      // stars + atmosphere halo
+      // deep-space backdrop: a dense starfield + a few distant galaxies
       ctx.globalCompositeOperation = 'lighter';
-      starfield(R, 80, [cx, cy, Rp * 1.16]);
-      const ah = ctx.createRadialGradient(sub[0], sub[1], Rp * 0.7, cx, cy, Rp * 1.32);
-      ah.addColorStop(0, 'rgba(120,180,255,0)');
-      ah.addColorStop(0.7, 'rgba(90,160,255,' + (0.14 * A).toFixed(3) + ')');
+      starfield(R, 240, [cx, cy, Rp * 1.14]);
+      if (!this._gal) { this._gal = []; for (let i = 0; i < 5; i++) this._gal.push([fract(Math.sin(i * 7.3 + 1) * 4123.7), fract(Math.sin(i * 3.1 + 2) * 911.3), 0.5 + fract(Math.sin(i * 5.7) * 77.3), i]); }
+      for (const G of this._gal) {
+        const gx = G[0] * W; const gy = G[1] * H; if (Math.hypot(gx - cx, gy - cy) < Rp * 1.32) continue; // not over Earth
+        const gr = Math.min(W, H) * (0.04 + 0.03 * G[2]); const hue = (G[3] % 2 === 0) ? 28 : 210;
+        ctx.save(); ctx.translate(gx, gy); ctx.rotate(G[3] * 1.2); ctx.scale(1, 0.42);
+        const gg = ctx.createRadialGradient(0, 0, 0, 0, 0, gr);
+        gg.addColorStop(0, `hsla(${hue},60%,72%,${(0.09 * A).toFixed(3)})`); gg.addColorStop(0.5, `hsla(${hue},60%,56%,${(0.04 * A).toFixed(3)})`); gg.addColorStop(1, `hsla(${hue},60%,46%,0)`);
+        ctx.fillStyle = gg; ctx.beginPath(); ctx.arc(0, 0, gr, 0, 6.2832); ctx.fill(); ctx.restore();
+        ctx.fillStyle = `hsla(${hue},50%,86%,${(0.12 * A).toFixed(3)})`; ctx.beginPath(); ctx.arc(gx, gy, 2, 0, 6.2832); ctx.fill();
+      }
+      // atmosphere halo (a uniform blue glow around the limb)
+      const ah = ctx.createRadialGradient(cx, cy, Rp * 0.97, cx, cy, Rp * 1.26);
+      ah.addColorStop(0, 'rgba(90,160,255,0)');
+      ah.addColorStop(0.42, 'rgba(96,166,255,' + (0.15 * A).toFixed(3) + ')');
       ah.addColorStop(1, 'rgba(70,140,255,0)');
-      ctx.fillStyle = ah; ctx.beginPath(); ctx.arc(cx, cy, Rp * 1.32, 0, 6.2832); ctx.fill();
+      ctx.fillStyle = ah; ctx.beginPath(); ctx.arc(cx, cy, Rp * 1.26, 0, 6.2832); ctx.fill();
       if (mz < 0) drawMoon(); // far half of the orbit → behind the Earth
       // ---- globe (clipped) ----
       ctx.save(); ctx.globalAlpha = A;
