@@ -1,5 +1,7 @@
 'use strict';
 
+import { LAND } from './earth-data.js';
+
 /**
  * RIDE acts — a physics-grounded journey through space. Every act draws RELATIVE
  * TO THE TRACK via the rig R:
@@ -607,146 +609,145 @@ const COSMOS = [
     },
   },
   {
-    // Earth at NIGHT — the NASA "Black Marble": dark oceans + land, defined by
-    // golden city-light networks placed by real population clusters (dense Europe /
-    // India / East Asia / Nile / Japan), a dawn sun peeking over the limb, a blue
-    // atmospheric rim and polar ice. An 'object' destination: the ride arrives,
-    // slows, and orbits it scenically.
-    id: 'earth', name: 'Earth', hue: 210, bg: [1, 2, 6],
-    colors: [[255, 210, 130], [150, 190, 255], [255, 236, 200]],
+    // Earth — a real "Blue Marble": the lit day side with actual continents (filled
+    // from coarse Natural Earth coastlines, 3-D clipped to the visible hemisphere),
+    // a day/night terminator with city lights on the dark crescent, ice caps, clouds
+    // and atmosphere. An 'object' destination the ride arrives at and orbits.
+    id: 'earth', name: 'Earth', hue: 205, bg: [2, 5, 12],
+    colors: [[120, 180, 255], [90, 200, 150], [235, 245, 255]],
     draw(R) {
       const ctx = R.ctx; const W = R.W; const H = R.H; const A = R.alpha; const k = R.kick || 0;
-      const cx = R.cx; const cy = R.cy;
-      const Rp = Math.min(W, H) * 0.3;
-      const DEG = Math.PI / 180;
+      const cx = R.cx; const cy = R.cy; const Rp = Math.min(W, H) * 0.3; const DEG = Math.PI / 180;
       if (this._er === undefined) this._er = 0;
-      this._er += 0.0012 + R.speed * 0.0015; const rot = this._er;   // slow spin
-      const sun = [0.95, 0.28, -0.14];                               // sun cresting the right limb → whole face is night
+      this._er += 0.0011 + R.speed * 0.0014; const rot = this._er;
+      const tilt = 0.35; const ct = Math.cos(tilt); const st = Math.sin(tilt);
+      const sm = Math.hypot(0.34, 0.22, 0.91); const sun = [0.34 / sm, 0.22 / sm, 0.91 / sm]; // mostly front → day side faces us
+      const toView = (lonr, latr) => {
+        const cl = Math.cos(latr);
+        const x = cl * Math.sin(lonr + rot); const y = Math.sin(latr); const z = cl * Math.cos(lonr + rot);
+        return [x, y * ct - z * st, y * st + z * ct];
+      };
+      const dayOf = (v) => v[0] * sun[0] + v[1] * sun[1] + v[2] * sun[2];
       if (!this._lit) {
-        // Major lit regions: [latDeg, lonDeg, spreadDeg, weight].
         const CL = [
-          // Europe (a dense blanket of overlapping clusters)
           [51, 0, 3, 5], [48, 2, 3, 6], [50, 8, 3, 7], [52, 13, 3, 6], [45, 9, 3, 5], [41, 12, 2.5, 4],
-          [40, -4, 3, 4], [43, -2, 2, 3], [52, 21, 3, 5], [50, 30, 3, 5], [55, 37, 3, 6], [48, 17, 2.5, 4],
-          [45, 25, 2.5, 4], [38, 23, 2, 3], [41, 29, 2, 4], [59, 30, 2.5, 3], [53, -6, 2, 3], [57, -2, 2, 2],
-          // the Nile line
-          [30, 31, 2, 4], [27, 31, 2, 3], [24, 33, 2, 2], [15, 33, 2, 2],
-          // Middle East
-          [33, 44, 3, 4], [30, 48, 2.5, 4], [35, 51, 2.5, 4], [32, 36, 2, 3], [24, 54, 2, 3], [21, 40, 2, 2],
-          // India + Pakistan (subcontinent fill)
+          [40, -4, 3, 4], [52, 21, 3, 5], [50, 30, 3, 5], [55, 37, 3, 6], [45, 25, 2.5, 4], [41, 29, 2, 4],
+          [30, 31, 2, 4], [27, 31, 2, 3], [33, 44, 3, 4], [30, 48, 2.5, 4], [35, 51, 2.5, 4], [24, 54, 2, 3],
           [28, 77, 2.5, 7], [26, 80, 2.5, 5], [22, 88, 2.5, 6], [19, 73, 2.5, 6], [13, 80, 2, 4], [17, 78, 2, 4],
-          [23, 72, 2, 4], [11, 77, 2, 3], [31, 74, 2, 3], [24, 67, 2.5, 4], [21, 84, 2, 3],
-          // Bangladesh + SE Asia + islands
-          [23, 90, 2, 5], [16, 96, 2, 2], [14, 100, 2.5, 4], [11, 106, 2, 4], [3, 101, 2, 3], [-6, 107, 2.5, 5],
-          [15, 121, 2, 3], [10, 124, 2, 2],
-          // China (dense eastern seaboard)
-          [39, 116, 3, 7], [36, 114, 2.5, 5], [31, 121, 2.5, 8], [23, 113, 2.5, 7], [30, 104, 2.5, 5],
-          [34, 109, 2, 4], [45, 126, 2, 3], [29, 106, 2, 4],
-          // Japan + Korea
-          [35, 139, 2, 9], [34, 135, 2, 5], [43, 141, 2, 3], [37, 127, 1.8, 6], [35, 129, 1.8, 3],
-          // the Trans-Siberian string
-          [56, 44, 2.5, 3], [55, 61, 2.5, 2], [55, 73, 2.5, 2], [56, 83, 2, 2], [52, 104, 2, 2], [43, 132, 2, 3],
-          // Africa
-          [6, 3, 2.5, 4], [9, 7, 2, 2], [-26, 28, 2, 3], [-33, 18, 2, 2], [36, 3, 2, 3], [33, -7, 2, 3], [15, -17, 2, 2],
-          // Americas
-          [40, -74, 3, 7], [42, -88, 2.5, 5], [34, -118, 2.5, 6], [37, -122, 2, 4], [30, -95, 2.5, 4], [25, -80, 2, 3],
-          [19, -99, 2.5, 6], [-23, -46, 2.5, 6], [-34, -58, 2, 4], [-12, -77, 2, 3], [4, -74, 2, 3],
-          // Australia
-          [-33, 151, 2, 4], [-37, 145, 2, 3], [-31, 116, 2, 2], [-27, 153, 2, 2],
+          [23, 72, 2, 4], [11, 77, 2, 3], [31, 74, 2, 3], [24, 67, 2.5, 4], [23, 90, 2, 5], [14, 100, 2.5, 4],
+          [11, 106, 2, 4], [3, 101, 2, 3], [-6, 107, 2.5, 5], [15, 121, 2, 3], [39, 116, 3, 7], [31, 121, 2.5, 8],
+          [23, 113, 2.5, 7], [30, 104, 2.5, 5], [34, 109, 2, 4], [45, 126, 2, 3], [35, 139, 2, 9], [34, 135, 2, 5],
+          [37, 127, 1.8, 6], [56, 44, 2.5, 3], [55, 73, 2.5, 2], [52, 104, 2, 2], [43, 132, 2, 3], [6, 3, 2.5, 4],
+          [-26, 28, 2, 3], [-33, 18, 2, 2], [36, 3, 2, 3], [33, -7, 2, 3], [40, -74, 3, 7], [42, -88, 2.5, 5],
+          [34, -118, 2.5, 6], [37, -122, 2, 4], [30, -95, 2.5, 4], [25, -80, 2, 3], [19, -99, 2.5, 6],
+          [-23, -46, 2.5, 6], [-34, -58, 2, 4], [-12, -77, 2, 3], [-33, 151, 2, 4], [-37, 145, 2, 3], [-31, 116, 2, 2],
         ];
         let tot = 0; for (const c of CL) tot += c[3];
         const gauss = () => (Math.random() + Math.random() + Math.random() - 1.5) * 0.85;
         this._lit = [];
-        for (let i = 0; i < 7500; i++) {
+        for (let i = 0; i < 3000; i++) {
           let r = Math.random() * tot; let c = CL[0]; for (const cc of CL) { r -= cc[3]; if (r <= 0) { c = cc; break; } }
           const lat = (c[0] + gauss() * c[2]) * DEG;
           const lon = (c[1] + gauss() * c[2] / Math.max(0.35, Math.cos(c[0] * DEG))) * DEG;
-          this._lit.push([lon, lat, 0.25 + Math.random() * 0.75, Math.random() < 0.9 ? 0 : 1]);
+          this._lit.push([lon, lat, 0.25 + Math.random() * 0.7]);
         }
-        // faint continental terrain (big dark-warm hazes so land reads under the lights)
-        this._land = [[8, 20, 46], [24, 100, 60], [58, 95, 52], [-6, -60, 42], [45, -100, 46], [-25, 134, 30], [72, -42, 26], [22, 78, 30], [40, 35, 34]];
-        const mkGlow = (cr, cg, cb) => {
-          const cn = document.createElement('canvas'); cn.width = cn.height = 16;
-          const g = cn.getContext('2d'); const gr = g.createRadialGradient(8, 8, 0, 8, 8, 8);
-          gr.addColorStop(0, `rgba(${cr},${cg},${cb},1)`); gr.addColorStop(0.4, `rgba(${cr},${cg},${cb},0.45)`); gr.addColorStop(1, `rgba(${cr},${cg},${cb},0)`);
-          g.fillStyle = gr; g.fillRect(0, 0, 16, 16); return cn;
-        };
-        this._gWarm = mkGlow(255, 205, 120); this._gCool = mkGlow(190, 190, 255);
+        this._cloud = [];
+        for (let i = 0; i < 120; i++) this._cloud.push([Math.random() * 6.2832, (Math.random() - 0.5) * 2.6, 0.016 + Math.random() * 0.03]);
+        const gl = document.createElement('canvas'); gl.width = gl.height = 16;
+        const gg = gl.getContext('2d'); const gr = gg.createRadialGradient(8, 8, 0, 8, 8, 8);
+        gr.addColorStop(0, 'rgba(255,214,140,1)'); gr.addColorStop(0.4, 'rgba(255,210,130,0.45)'); gr.addColorStop(1, 'rgba(255,205,120,0)');
+        gg.fillStyle = gr; gg.fillRect(0, 0, 16, 16); this._glow = gl;
+        const cs = document.createElement('canvas'); cs.width = cs.height = 32;
+        const csx = cs.getContext('2d'); const csg = csx.createRadialGradient(16, 16, 0, 16, 16, 16);
+        csg.addColorStop(0, 'rgba(246,250,255,0.85)'); csg.addColorStop(0.5, 'rgba(240,246,255,0.28)'); csg.addColorStop(1, 'rgba(240,246,255,0)');
+        csx.fillStyle = csg; csx.fillRect(0, 0, 32, 32); this._cloudSprite = cs;
+        // precompute each land ring's centroid latitude → ice vs green
+        this._lc = LAND.map((ring) => { let s = 0; for (const p of ring) s += p[1]; return s / ring.length; });
+        // major deserts [lat, lon, radiusDeg] — tinted tan over the green land
+        this._desert = [[22, 12, 22], [24, 30, 13], [23, 45, 13], [-24, 20, 12], [-25, 133, 20], [40, 87, 16], [32, 55, 12], [37, -112, 10], [-26, -68, 9], [27, 71, 8]];
       }
-      const tilt = 0.36; const ct = Math.cos(tilt); const st = Math.sin(tilt);
-      const proj = (lon, lat, spin) => {
-        const cl = Math.cos(lat);
-        const x = cl * Math.sin(lon + spin); const y = Math.sin(lat); const z = cl * Math.cos(lon + spin);
-        return [x, y * ct - z * st, y * st + z * ct];
-      };
-      const dayOf = (p) => p[0] * sun[0] + p[1] * sun[1] + p[2] * sun[2];   // >0 = day
-      const sd = Math.hypot(sun[0], sun[1]) || 1;
-      // stars behind the planet
+      const sub = [cx + sun[0] * Rp, cy - sun[1] * Rp];
+      // stars + atmosphere halo
       ctx.globalCompositeOperation = 'lighter';
       starfield(R, 80, [cx, cy, Rp * 1.16]);
-      // soft blue atmosphere halo
-      const ag = ctx.createRadialGradient(cx, cy, Rp * 0.96, cx, cy, Rp * 1.2);
-      ag.addColorStop(0, `rgba(70,140,230,${(0.16 * A).toFixed(3)})`);
-      ag.addColorStop(1, 'rgba(50,110,220,0)');
-      ctx.fillStyle = ag; ctx.beginPath(); ctx.arc(cx, cy, Rp * 1.2, 0, 6.2832); ctx.fill();
-      // ---- the globe (clipped) ----
+      const ah = ctx.createRadialGradient(sub[0], sub[1], Rp * 0.7, cx, cy, Rp * 1.32);
+      ah.addColorStop(0, 'rgba(120,180,255,0)');
+      ah.addColorStop(0.7, 'rgba(90,160,255,' + (0.14 * A).toFixed(3) + ')');
+      ah.addColorStop(1, 'rgba(70,140,255,0)');
+      ctx.fillStyle = ah; ctx.beginPath(); ctx.arc(cx, cy, Rp * 1.32, 0, 6.2832); ctx.fill();
+      // ---- globe (clipped) ----
       ctx.save(); ctx.globalAlpha = A;
       ctx.beginPath(); ctx.arc(cx, cy, Rp, 0, 6.2832); ctx.clip();
       ctx.globalCompositeOperation = 'source-over';
-      // near-black night, with a subtle blue day crescent toward the sub-solar point
-      ctx.fillStyle = 'rgb(3,6,14)'; ctx.fillRect(cx - Rp, cy - Rp, Rp * 2, Rp * 2);
-      const lx = cx + sun[0] * Rp; const ly = cy - sun[1] * Rp;
-      const og = ctx.createRadialGradient(lx, ly, Rp * 0.04, lx, ly, Rp * 1.25);
-      og.addColorStop(0, 'rgba(74,124,184,0.9)'); og.addColorStop(0.28, 'rgba(24,52,96,0.55)'); og.addColorStop(0.6, 'rgba(6,16,36,0.12)'); og.addColorStop(1, 'rgba(3,6,14,0)');
-      ctx.fillStyle = og; ctx.fillRect(cx - Rp, cy - Rp, Rp * 2, Rp * 2);
-      // faint continental terrain (so land reads a touch lighter than ocean)
-      ctx.globalCompositeOperation = 'lighter';
-      for (const Lc of this._land) {
-        const p = proj(Lc[0] * DEG, Lc[1] * DEG, rot); if (p[2] <= 0.02) continue;
-        const day = Math.max(0, dayOf(p));
-        const sx = cx + p[0] * Rp; const sy = cy - p[1] * Rp; const rr = Rp * Math.sin(Lc[2] * DEG) * (0.6 + 0.5 * p[2]);
+      ctx.fillStyle = 'rgb(24,84,150)'; ctx.fillRect(cx - Rp, cy - Rp, Rp * 2, Rp * 2);   // flat day ocean
+      // continents (real coastlines, front-hemisphere clipped)
+      for (let li = 0; li < LAND.length; li++) {
+        const ring = LAND[li];
+        const vs = new Array(ring.length);
+        for (let i = 0; i < ring.length; i++) vs[i] = toView(ring[i][0] * DEG, ring[i][1] * DEG);
+        const cp = [];
+        for (let i = 0; i < vs.length; i++) {
+          const a = vs[i]; const b = vs[(i + 1) % vs.length]; const ai = a[2] > 0; const bi = b[2] > 0;
+          if (ai) cp.push(a);
+          if (ai !== bi) { const t = a[2] / (a[2] - b[2]); cp.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, 0]); }
+        }
+        if (cp.length < 3) continue;
+        const clat = this._lc[li];
+        ctx.fillStyle = (clat > 62 || clat < -58) ? 'rgb(226,232,240)' : 'rgb(74,100,58)';
+        ctx.beginPath();
+        for (let i = 0; i < cp.length; i++) { const sx = cx + cp[i][0] * Rp; const sy = cy - cp[i][1] * Rp; if (i === 0) ctx.moveTo(sx, sy); else ctx.lineTo(sx, sy); }
+        ctx.closePath(); ctx.fill();
+      }
+      // desert tinting (tan over the green land in arid regions)
+      for (let i = 0; i < this._desert.length; i++) {
+        const D = this._desert[i]; const v = toView(D[1] * DEG, D[0] * DEG); if (v[2] <= 0.1) continue;
+        const sx = cx + v[0] * Rp; const sy = cy - v[1] * Rp; const rr = Rp * Math.sin(D[2] * DEG) * (0.5 + 0.5 * v[2]);
         const g = ctx.createRadialGradient(sx, sy, 0, sx, sy, rr);
-        g.addColorStop(0, `rgba(${34 + day * 80},${30 + day * 66},${24 + day * 46},${(0.08 + 0.16 * day).toFixed(3)})`);
-        g.addColorStop(1, 'rgba(34,30,24,0)');
+        g.addColorStop(0, 'rgba(202,178,122,0.5)'); g.addColorStop(0.6, 'rgba(198,170,114,0.26)'); g.addColorStop(1, 'rgba(198,170,114,0)');
         ctx.fillStyle = g; ctx.beginPath(); ctx.arc(sx, sy, rr, 0, 6.2832); ctx.fill();
       }
-      // polar ice caps
-      for (const pole of [1, -1]) {
-        const p = proj(0, pole * 1.5, rot); if (p[2] <= 0.05) continue;
-        const sx = cx + p[0] * Rp; const sy = cy - p[1] * Rp; const rr = Rp * 0.3 * (0.5 + 0.5 * p[2]);
-        const g = ctx.createRadialGradient(sx, sy, 0, sx, sy, rr);
-        g.addColorStop(0, `rgba(200,224,255,${(0.4 * (0.35 + 0.65 * Math.max(0, dayOf(p)))).toFixed(3)})`);
-        g.addColorStop(1, 'rgba(180,210,255,0)');
-        ctx.fillStyle = g; ctx.beginPath(); ctx.arc(sx, sy, rr, 0, 6.2832); ctx.fill();
-      }
-      // city lights — the signature (night side only)
-      for (let i = 0; i < this._lit.length; i++) {
-        const L = this._lit[i]; const p = proj(L[0], L[1], rot);
-        if (p[2] <= 0.04) continue;
-        const day = dayOf(p); if (day > 0.16) continue;
-        const nightK = Math.min(1, (0.16 - day) / 0.3);
-        const sx = cx + p[0] * Rp; const sy = cy - p[1] * Rp;
-        const tw = 0.72 + 0.28 * Math.sin(R.t * 0.05 + i);
-        const gs = (1.2 + L[2] * 2.8) * (0.6 + 0.4 * p[2]);
-        ctx.globalAlpha = A * Math.min(0.98, (0.58 + 0.5 * L[2]) * nightK * tw + k * 0.08);
-        ctx.drawImage(L[3] ? this._gCool : this._gWarm, sx - gs / 2, sy - gs / 2, gs, gs);
+      // arctic sea-ice cap (not in the land data)
+      const np = toView(0, 1.5);
+      if (np[2] > 0) { const sx = cx + np[0] * Rp; const sy = cy - np[1] * Rp; const g = ctx.createRadialGradient(sx, sy, 0, sx, sy, Rp * 0.34);
+        g.addColorStop(0, 'rgba(226,234,244,0.9)'); g.addColorStop(1, 'rgba(210,224,240,0)'); ctx.fillStyle = g; ctx.beginPath(); ctx.arc(sx, sy, Rp * 0.34, 0, 6.2832); ctx.fill(); }
+      // clouds (lit; drift slightly faster)
+      for (let i = 0; i < this._cloud.length; i++) {
+        const C = this._cloud[i]; const v = toView(C[0] + this._er * 0.15, C[1]); if (v[2] <= 0.05) continue;
+        const sx = cx + v[0] * Rp; const sy = cy - v[1] * Rp; const gs = C[2] * Rp * (0.6 + 0.5 * v[2]) * 2.6;
+        ctx.globalAlpha = A * 0.5 * Math.min(1, (v[2] - 0.05) * 3);
+        ctx.drawImage(this._cloudSprite, sx - gs / 2, sy - gs / 2, gs, gs);
       }
       ctx.globalAlpha = A;
-      ctx.restore();
-      // sun cresting the limb + soft flare
+      // ---- day/night terminator: darken the night side (multiply) ----
+      ctx.globalCompositeOperation = 'multiply';
+      const tg = ctx.createRadialGradient(sub[0], sub[1], Rp * 0.15, sub[0], sub[1], Rp * 1.75);
+      tg.addColorStop(0, 'rgb(255,255,255)'); tg.addColorStop(0.42, 'rgb(240,244,250)'); tg.addColorStop(0.6, 'rgb(150,160,180)');
+      tg.addColorStop(0.76, 'rgb(56,64,88)'); tg.addColorStop(0.9, 'rgb(20,26,44)'); tg.addColorStop(1, 'rgb(11,15,28)');
+      ctx.fillStyle = tg; ctx.fillRect(cx - Rp, cy - Rp, Rp * 2, Rp * 2);
+      // ---- city lights on the night side ----
       ctx.globalCompositeOperation = 'lighter';
-      const sx0 = cx + (sun[0] / sd) * Rp * 1.0; const sy0 = cy - (sun[1] / sd) * Rp * 1.0;
-      const fg = ctx.createRadialGradient(sx0, sy0, 0, sx0, sy0, Rp * 0.5);
-      fg.addColorStop(0, `rgba(255,250,232,${(0.95 * A).toFixed(3)})`);
-      fg.addColorStop(0.22, `rgba(255,228,175,${(0.32 * A).toFixed(3)})`);
-      fg.addColorStop(1, 'rgba(255,215,150,0)');
-      ctx.fillStyle = fg; ctx.beginPath(); ctx.arc(sx0, sy0, Rp * 0.5, 0, 6.2832); ctx.fill();
-      // soft blue atmospheric rim hugging the limb (fresnel), no hard line
-      const rim = ctx.createRadialGradient(cx, cy, Rp * 0.9, cx, cy, Rp);
-      rim.addColorStop(0, 'rgba(90,150,240,0)');
-      rim.addColorStop(0.8, `rgba(110,170,255,${(0.1 * A).toFixed(3)})`);
-      rim.addColorStop(1, `rgba(150,200,255,${(0.24 * A).toFixed(3)})`);
-      ctx.fillStyle = rim; ctx.beginPath(); ctx.arc(cx, cy, Rp, 0, 6.2832); ctx.fill();
+      for (let i = 0; i < this._lit.length; i++) {
+        const L = this._lit[i]; const v = toView(L[0], L[1]); if (v[2] <= 0.04) continue;
+        const day = dayOf(v); if (day > 0.05) continue;
+        const nk = Math.min(1, (0.05 - day) / 0.3);
+        const sx = cx + v[0] * Rp; const sy = cy - v[1] * Rp; const gs = (1.3 + L[2] * 2.6) * (0.6 + 0.4 * v[2]);
+        ctx.globalAlpha = A * Math.min(0.95, (0.5 + 0.5 * L[2]) * nk);
+        ctx.drawImage(this._glow, sx - gs / 2, sy - gs / 2, gs, gs);
+      }
+      ctx.globalAlpha = A;
+      // sun specular glint on the ocean
+      ctx.globalCompositeOperation = 'lighter';
+      const gsp = ctx.createRadialGradient(sub[0], sub[1], 0, sub[0], sub[1], Rp * 0.4);
+      gsp.addColorStop(0, 'rgba(255,250,225,0.5)'); gsp.addColorStop(0.4, 'rgba(200,225,255,0.14)'); gsp.addColorStop(1, 'rgba(180,210,255,0)');
+      ctx.fillStyle = gsp; ctx.beginPath(); ctx.arc(sub[0], sub[1], Rp * 0.4, 0, 6.2832); ctx.fill();
+      ctx.restore();
+      // atmospheric rim (blue fresnel, brighter on the day side)
+      ctx.globalCompositeOperation = 'lighter';
+      const rim = ctx.createRadialGradient(cx, cy, Rp * 0.88, cx, cy, Rp * 1.02);
+      rim.addColorStop(0, 'rgba(90,160,255,0)');
+      rim.addColorStop(0.82, 'rgba(120,180,255,' + (0.12 * A).toFixed(3) + ')');
+      rim.addColorStop(1, 'rgba(150,200,255,' + (0.3 * A).toFixed(3) + ')');
+      ctx.fillStyle = rim; ctx.beginPath(); ctx.arc(cx, cy, Rp * 1.02, 0, 6.2832); ctx.fill();
       ctx.globalCompositeOperation = 'source-over';
     },
   },
