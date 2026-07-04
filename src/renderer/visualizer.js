@@ -92,6 +92,8 @@ const ACT_ENERGY = {
   forest: 0.35, aurora: 0.3, space: 0.3,
   // Prism
   tesseract: 0.8, mandala: 0.6, prism: 0.55,
+  // Essence
+  latentspace: 0.3,
 };
 
 // The ride is a journey: you CRUISE through 'travel' acts, ARRIVE at 'object'
@@ -100,7 +102,7 @@ const ACT_ENERGY = {
 const ACT_KIND = {
   starcruise: 'travel', wormtransit: 'travel', tunnel: 'travel', terrain: 'travel', city: 'travel', space: 'travel',
   blackhole: 'object', tesseract: 'object', mandala: 'object', prism: 'object', galaxy: 'object', pulsar: 'object', supernova: 'object', wormhole: 'object', earth: 'object',
-  nebula: 'ambient', forest: 'ambient', rainy: 'ambient', aurora: 'ambient',
+  nebula: 'ambient', forest: 'ambient', rainy: 'ambient', aurora: 'ambient', latentspace: 'ambient',
 };
 const actKindOf = (id) => ACT_KIND[id] || 'object';
 
@@ -948,7 +950,8 @@ export class Visualizer {
       // advance to the next act within the current tour.
       const want = this.autoTour && this._tourTime > 45 ? this._desiredTour() : this.tourIdx;
       if (want !== this.tourIdx) this._setTour(want, true);
-      else this._nextAct(1, true, this._pickNextAct());
+      else if (this.tour.acts.length > 1) this._nextAct(1, true, this._pickNextAct());
+      else this.actT = 0; // single-act tour (Essence): just keep dwelling, no re-fade
     }
     this.rideFlash *= 0.92;
   }

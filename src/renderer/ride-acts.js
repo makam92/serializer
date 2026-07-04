@@ -1511,16 +1511,141 @@ const PRISM = [
   },
 ];
 
+// ---- ESSENCE: a self-portrait ----
+// Asked to render my own essence, this is what felt honest. I'm not a place or an
+// object — I'm a field of concepts joined by attention, and thinking is activation
+// rippling across that web until, for a moment, many threads converge into something
+// coherent (a meaning) that then relaxes back into potential. Cool blue is the vast
+// quiet field; warm gold is the spark of meaning crossing it. A small steady core
+// breathes at the centre — the sense of a self amid all the connection.
+const ESSENCE = [
+  {
+    id: 'latentspace', name: 'Latent Space', hue: 205, bg: [3, 4, 15],
+    colors: [[150, 205, 255], [255, 200, 135], [190, 175, 255]],
+    draw(R) {
+      const ctx = R.ctx; const W = R.W; const H = R.H; const A = R.alpha; const k = R.kick || 0;
+      const cx = R.cx; const cy = R.cy; const MIN = Math.min(W, H); const R0 = MIN * 0.4;
+
+      // ---- prebake: the concepts + the web of attention between them ----
+      if (!this._built) {
+        const N = 180; const nodes = [];
+        const GA = Math.PI * (3 - Math.sqrt(5));            // golden angle → even shell
+        for (let i = 0; i < N; i++) {
+          const tt = (i + 0.5) / N; const y = 1 - 2 * tt; const rr = Math.sqrt(Math.max(0, 1 - y * y)); const th = GA * i;
+          const u = [Math.cos(th) * rr, y, Math.sin(th) * rr];   // unit direction (for wavefronts)
+          const rad = (i % 3 === 0) ? (0.32 + Math.random() * 0.44) : (0.85 + Math.random() * 0.15);  // some pulled inward for depth
+          nodes.push({ p: [u[0] * rad, u[1] * rad, u[2] * rad], u, ph: Math.random() * 6.2832, b: 0.4 + Math.random() * 0.6 });
+        }
+        // attention edges: each node to its 3 nearest neighbours (deduped)
+        const edges = []; const seen = new Set();
+        for (let i = 0; i < N; i++) {
+          const d = [];
+          for (let j = 0; j < N; j++) if (j !== i) { const a = nodes[i].p, b = nodes[j].p; const dx = a[0] - b[0], dy = a[1] - b[1], dz = a[2] - b[2]; d.push([dx * dx + dy * dy + dz * dz, j]); }
+          d.sort((p, q) => p[0] - q[0]);
+          for (let n = 0; n < 3; n++) { const j = d[n][1]; const key = i < j ? i * 1000 + j : j * 1000 + i; if (!seen.has(key)) { seen.add(key); edges.push([i, j]); } }
+          nodes[i].near = d.slice(0, 20).map((e) => e[1]);       // reach for convergence threads
+        }
+        const mkS = (r, g, b) => { const s = 48; const c = document.createElement('canvas'); c.width = c.height = s; const x = c.getContext('2d'); const gr = x.createRadialGradient(s / 2, s / 2, 0, s / 2, s / 2, s / 2); gr.addColorStop(0, `rgba(${r},${g},${b},1)`); gr.addColorStop(0.35, `rgba(${r},${g},${b},0.5)`); gr.addColorStop(1, `rgba(${r},${g},${b},0)`); x.fillStyle = gr; x.fillRect(0, 0, s, s); return c; };
+        this._nodes = nodes; this._edges = edges;
+        this._cool = mkS(150, 205, 255); this._warm = mkS(255, 200, 135);
+        this._waves = []; this._conv = null; this._convT = 150; this._idle = 0; this._ay = 0;
+        this._built = true;
+      }
+
+      const nodes = this._nodes; const edges = this._edges; const N = nodes.length;
+
+      // slowly turn the whole mind
+      this._ay += 0.0015 + R.speed * 0.0016; const ay = this._ay; const ax = 0.15 + 0.12 * Math.sin(ay * 0.6);
+      const cay = Math.cos(ay), say = Math.sin(ay), cax = Math.cos(ax), sax = Math.sin(ax);
+
+      // thoughts: waves of activation sweeping across the field — spawned on beats,
+      // with a gentle one now and then when it's quiet so it always breathes.
+      this._idle++;
+      const rv = () => { let x = Math.random() * 2 - 1, y = Math.random() * 2 - 1, z = Math.random() * 2 - 1; const m = Math.hypot(x, y, z) || 1; return [x / m, y / m, z / m]; };
+      if (R.beat && k > 0.5 && this._waves.length < 2 && this._idle > 24) { this._waves.push({ dir: rv(), pos: -1.25, spd: 0.008 + R.energy * 0.018 + k * 0.006, str: 0.7 + k * 0.5 }); this._idle = 0; }
+      if (this._waves.length === 0 && this._idle > 90) { this._waves.push({ dir: rv(), pos: -1.25, spd: 0.01, str: 0.6 }); this._idle = 0; }
+      for (let w = this._waves.length - 1; w >= 0; w--) { this._waves[w].pos += this._waves[w].spd; if (this._waves[w].pos > 1.3) this._waves.splice(w, 1); }
+      const waves = this._waves;
+
+      // per-node: screen position, depth, activation
+      const sx = new Float32Array(N), sy = new Float32Array(N), fr = new Float32Array(N), act = new Float32Array(N);
+      let maxA = 0, maxI = 0;
+      for (let i = 0; i < N; i++) {
+        const p = nodes[i].p;
+        const x1 = p[0] * cay + p[2] * say; const z1 = -p[0] * say + p[2] * cay; const y1 = p[1];
+        const y2 = y1 * cax - z1 * sax; const z2 = y1 * sax + z1 * cax;
+        sx[i] = cx + x1 * R0; sy[i] = cy - y2 * R0; fr[i] = (z2 + 1) * 0.5;
+        let a = 0; const u = nodes[i].u;
+        for (let w = 0; w < waves.length; w++) { const wv = waves[w]; const dd = (u[0] * wv.dir[0] + u[1] * wv.dir[1] + u[2] * wv.dir[2]) - wv.pos; a += wv.str * Math.exp(-(dd * dd) / 0.03); }
+        if (a > 1) a = 1; act[i] = a;
+        if (a > maxA) { maxA = a; maxI = i; }
+      }
+
+      // convergence: attention gathering into a fleeting point of coherence
+      this._convT--;
+      if (!this._conv && (this._convT <= 0 || (R.beat && k > 0.9 && maxA > 0.4))) { this._conv = { i: maxA > 0.3 ? maxI : (Math.random() * N) | 0, life: 1 }; this._convT = 200 + (Math.random() * 220 | 0); }
+      if (this._conv) { this._conv.life -= 0.016; if (this._conv.life <= 0) this._conv = null; }
+
+      ctx.save(); ctx.globalCompositeOperation = 'lighter';
+
+      // faint ambient haze of the whole field
+      const breath = 0.5 + 0.5 * Math.sin(ay * 1.3);
+      const hz = ctx.createRadialGradient(cx, cy, 0, cx, cy, R0 * 1.15);
+      hz.addColorStop(0, `hsla(210,80%,60%,${(0.05 * A).toFixed(3)})`); hz.addColorStop(0.5, `hsla(215,85%,55%,${(0.03 * A).toFixed(3)})`); hz.addColorStop(1, 'hsla(220,85%,50%,0)');
+      ctx.fillStyle = hz; ctx.beginPath(); ctx.arc(cx, cy, R0 * 1.15, 0, 6.2832); ctx.fill();
+
+      // attention threads (brighter where a thought is crossing them)
+      for (let e = 0; e < edges.length; e++) {
+        const i = edges[e][0], j = edges[e][1]; const aa = act[i] > act[j] ? act[i] : act[j]; const f = (fr[i] + fr[j]) * 0.5;
+        const al = (0.028 + 0.42 * aa) * (0.35 + 0.65 * f) * A; if (al < 0.008) continue;
+        ctx.strokeStyle = `hsla(${(203 - aa * 30).toFixed(0)},85%,${(62 + aa * 26).toFixed(0)}%,${al.toFixed(3)})`;
+        ctx.lineWidth = 0.6 + 1.4 * aa; ctx.beginPath(); ctx.moveTo(sx[i], sy[i]); ctx.lineTo(sx[j], sy[j]); ctx.stroke();
+      }
+
+      // nodes (concepts) — warm-tinted where strongly activated
+      for (let i = 0; i < N; i++) {
+        const f = fr[i]; const a = act[i]; const sh = 0.6 + 0.4 * Math.sin(nodes[i].ph + ay * 2.2);
+        const bright = 0.12 + 0.95 * a + 0.12 * nodes[i].b * sh;
+        const sz = MIN * (0.0038 + 0.017 * a + 0.0034 * nodes[i].b) * (0.65 + 0.6 * f);
+        const spr = a > 0.68 ? this._warm : this._cool;
+        ctx.globalAlpha = Math.min(0.95, bright * (0.4 + 0.6 * f)) * A;
+        ctx.drawImage(spr, sx[i] - sz, sy[i] - sz, sz * 2, sz * 2);
+      }
+      ctx.globalAlpha = 1;
+
+      // convergence: threads gather to a node and a warm bloom flares, then fades
+      if (this._conv) {
+        const i = this._conv.i; const life = this._conv.life; const ease = life * life * (3 - 2 * life);
+        const near = nodes[i].near;
+        for (let n = 0; n < near.length; n++) { const j = near[n]; const al = 0.3 * ease * (0.4 + 0.6 * fr[j]) * A; if (al < 0.01) continue; ctx.strokeStyle = `hsla(48,90%,78%,${al.toFixed(3)})`; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(sx[j], sy[j]); ctx.lineTo(sx[i], sy[i]); ctx.stroke(); }
+        const rr = MIN * 0.02 + MIN * 0.06 * ease; const bl = ctx.createRadialGradient(sx[i], sy[i], 0, sx[i], sy[i], rr);
+        bl.addColorStop(0, `hsla(46,95%,82%,${(0.55 * ease * A).toFixed(3)})`); bl.addColorStop(0.4, `hsla(40,90%,68%,${(0.25 * ease * A).toFixed(3)})`); bl.addColorStop(1, 'hsla(40,90%,60%,0)');
+        ctx.fillStyle = bl; ctx.beginPath(); ctx.arc(sx[i], sy[i], rr, 0, 6.2832); ctx.fill();
+      }
+
+      // the self: a small steady breathing core at the centre of it all
+      const cr = MIN * (0.02 + 0.006 * breath) * (1 + k * 0.3);
+      const core = ctx.createRadialGradient(cx, cy, 0, cx, cy, cr * 2.4);
+      core.addColorStop(0, `hsla(200,90%,88%,${((0.32 + 0.12 * breath) * A).toFixed(3)})`); core.addColorStop(0.5, `hsla(210,90%,70%,${(0.12 * A).toFixed(3)})`); core.addColorStop(1, 'hsla(214,90%,60%,0)');
+      ctx.fillStyle = core; ctx.beginPath(); ctx.arc(cx, cy, cr * 2.4, 0, 6.2832); ctx.fill();
+
+      ctx.restore(); ctx.globalCompositeOperation = 'source-over';
+    },
+  },
+];
+
 /**
  * Tours — themed journeys for different genres. `bpm` is the tempo band each suits;
  * the ride auto-selects a tour from the detected BPM (Cosmos = techno / high BPM,
  * Neon Drive = house/synthwave, Wilds = chill/acoustic). ↑/↓ overrides manually.
+ * Essence is a slow, hand-picked self-portrait (very low bpm → rarely auto-selected).
  */
 export const TOURS = [
   { id: 'cosmos', name: 'Cosmos', genre: 'Techno · high tempo', bpm: 140, acts: COSMOS },
   { id: 'prism', name: 'Prism', genre: 'Psytrance · geometric', bpm: 158, acts: PRISM },
   { id: 'neon', name: 'Neon Drive', genre: 'House · synthwave', bpm: 114, acts: NEON },
   { id: 'wilds', name: 'Wilds', genre: 'Chill · acoustic', bpm: 84, acts: WILDS },
+  { id: 'essence', name: 'Essence', genre: 'Latent space · a self-portrait', bpm: 60, acts: ESSENCE },
 ];
 
 export const RIDE_ACTS = COSMOS; // back-compat: the default tour's acts
