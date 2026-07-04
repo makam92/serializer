@@ -675,7 +675,7 @@ const COSMOS = [
       if (this._mspin === undefined) this._mspin = 0;
       this._moon += 0.0016 + R.speed * 0.001; const ma = this._moon;
       this._mspin += 0.004 + R.speed * 0.002;                  // the Moon turns on its axis
-      const MD = Rp * 2.15; const mR = Rp * 0.25;
+      const MD = Rp * 2.6; const mR = Rp * 0.23;   // Moon ≈¼ Earth (true ratio 0.27); pushed out so it clears the disc
       const mx = cx + Math.cos(ma) * MD; const my = cy - Math.sin(ma) * MD * 0.34; const mz = -Math.sin(ma);
       if (!this._mfeat) {
         this._mfeat = [];

@@ -1028,7 +1028,10 @@ export class Visualizer {
     // Sound rings rushing toward the camera along the track.
     // On an object destination, fade the streaming dust + sound rings as you settle
     // into the orbit — so it reads as a calm orbit of the showpiece, not a tunnel.
-    const dustFade = this.actKind === 'object' ? 1 - this.orbitAmt * 0.85 : 1;
+    // Earth is a planet in space, not a tunnel — kill the streaming dust/rings entirely
+    // (they were bleeding specks + a glow blob over the oceans). Other objects keep a faint trail.
+    const dustFade = cur.id === 'earth' ? Math.max(0, 1 - this.orbitAmt * 2.2)
+      : (this.actKind === 'object' ? 1 - this.orbitAmt * 0.85 : 1);
     ctx.globalCompositeOperation = 'lighter';
     for (let i = this.rideRings.length - 1; i >= 0; i--) {
       const rg = this.rideRings[i];
