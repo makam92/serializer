@@ -85,7 +85,7 @@ const RIDE = { ZN: 0.6, ZF: 30, ZFOG: 12 };
 // so a ballad lands on Aurora/Star Rail and a drop lands on Wormhole/Tunnel.
 const ACT_ENERGY = {
   // Cosmos
-  starcruise: 0.5, nebula: 0.3, galaxy: 0.52, wormhole: 0.45, wormtransit: 0.62, pulsar: 0.72, blackhole: 0.82, supernova: 0.95, earth: 0.4,
+  starcruise: 0.5, nebula: 0.3, galaxy: 0.52, wormhole: 0.45, wormtransit: 0.62, pulsar: 0.72, blackhole: 0.82, supernova: 0.95, earth: 0.4, cosmicweb: 0.4,
   // Neon Drive
   tunnel: 0.7, terrain: 0.5, city: 0.7, rainy: 0.4,
   // Wilds
@@ -102,7 +102,7 @@ const ACT_ENERGY = {
 const ACT_KIND = {
   starcruise: 'travel', wormtransit: 'travel', tunnel: 'travel', terrain: 'travel', city: 'travel', space: 'travel',
   blackhole: 'object', tesseract: 'object', mandala: 'object', prism: 'object', galaxy: 'object', pulsar: 'object', supernova: 'object', wormhole: 'object', earth: 'object',
-  nebula: 'ambient', forest: 'ambient', rainy: 'ambient', aurora: 'ambient', latentspace: 'ambient',
+  nebula: 'ambient', forest: 'ambient', rainy: 'ambient', aurora: 'ambient', latentspace: 'ambient', cosmicweb: 'ambient',
 };
 const actKindOf = (id) => ACT_KIND[id] || 'object';
 
