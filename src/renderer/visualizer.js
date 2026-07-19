@@ -86,6 +86,8 @@ const RIDE = { ZN: 0.6, ZF: 30, ZFOG: 12 };
 const ACT_ENERGY = {
   // Cosmos
   starcruise: 0.5, nebula: 0.3, galaxy: 0.52, wormhole: 0.45, wormtransit: 0.62, pulsar: 0.72, blackhole: 0.82, supernova: 0.95, earth: 0.4, cosmicweb: 0.4,
+  // Event Horizon
+  plunge: 0.9,
   // Neon Drive
   tunnel: 0.7, terrain: 0.5, city: 0.7, rainy: 0.4,
   // Wilds
@@ -100,7 +102,7 @@ const ACT_ENERGY = {
 // showpieces (decelerate, zoom in, hold + slowly orbit, then surge past), and DRIFT
 // through 'ambient' atmospheres (slow down, gentle sway, no zoom — they fill-screen).
 const ACT_KIND = {
-  starcruise: 'travel', wormtransit: 'travel', tunnel: 'travel', terrain: 'travel', city: 'travel', space: 'travel',
+  starcruise: 'travel', wormtransit: 'travel', tunnel: 'travel', terrain: 'travel', city: 'travel', space: 'travel', plunge: 'travel',
   blackhole: 'object', tesseract: 'object', mandala: 'object', prism: 'object', galaxy: 'object', pulsar: 'object', supernova: 'object', wormhole: 'object', earth: 'object',
   nebula: 'ambient', forest: 'ambient', rainy: 'ambient', aurora: 'ambient', latentspace: 'ambient', cosmicweb: 'ambient',
 };
@@ -194,6 +196,8 @@ export class Visualizer {
     this.actIdx = 0;
     this.actObj = this.tour.acts[0];
     this.prevActObj = null;
+    this._seenActs = new Set();  // acts played this session — see the premiere bias below
+    this.matchCut = false;       // current transition hands over in place (no dolly)
     this.actT = 0;
     this.actDur = 22;
     this.actBlend = 1;          // 0..1 cross-fade of the current act over the previous
@@ -774,9 +778,26 @@ export class Visualizer {
   /** Warp into the next/prev act (manual ← / → or the auto-timeline). */
   _nextAct(dir, warp, target) {
     const acts = this.tour.acts;
+    const idx = (target != null) ? target : (this.actIdx + dir + acts.length) % acts.length;
+    // A single-act tour (Essence, Event Horizon) always resolves to the act already
+    // playing — via ←/→, or via the drop-triggered warp. Cross-fading an act with itself
+    // makes _frameRide draw the SAME object twice per frame (once as prev, once as cur):
+    // the additive stack doubles, and any act keeping its own frame clock runs at 2×.
+    // Adopt the index even so: a tour switch can route here with actIdx still pointing at
+    // the old tour's slot, and _pickNextAct only ever excludes actIdx — so it would keep
+    // re-picking the act that is already playing while a self-timed one sits latched on
+    // its last black frame. Clearing the latch is also what tells the plunge to fall again.
+    if (acts[idx] === this.actObj) { this.actIdx = idx; this.actT = 0; this.actObj.done = 0; return; }
     this.prevActObj = this.actObj;
-    this.actIdx = (target != null) ? target : (this.actIdx + dir + acts.length) % acts.length;
+    this.actIdx = idx;
     this.actObj = acts[this.actIdx];
+    this._seenActs.add(this.actObj.id);   // retires this act's premiere bias
+    // Match cut: when the incoming act names the outgoing one in `matchFrom` and can align
+    // itself to it, the two are the same subject and the usual fly-out/fly-in dolly would
+    // show it twice at once. Hand over in place instead — no dolly, and a fast dissolve
+    // (below), because a slow one between two near-identical frames just reads as ghosting.
+    this.matchCut = !!(warp && this.prevActObj && this.actObj.matchFrom === this.prevActObj.id
+      && this.actObj.matchTo && this.actObj.matchTo(this.prevActObj));
     this.sprites = this.actObj.colors.map((c) => makeGlowSprite(c[0], c[1], c[2]));
     this.actT = 0;
     this.actBlend = warp ? 0 : 1;
@@ -785,7 +806,14 @@ export class Visualizer {
     this.actPhase = this.actKind === 'travel' ? 'travel' : 'approach';
     this._departed = false;
     this.orbitR = this.actKind === 'object' ? 0.05 : 0.012;
-    this.actDur = (this.actKind === 'travel' ? 18 : 24) + Math.random() * 10;
+    // A self-timed act (the plunge) runs a fixed narrative arc on its own frame clock and
+    // raises `done` when it ends, so the seconds-based timeline stands down and cuts on
+    // that instead. Its arc is frame-counted and provably terminates, so this can't wedge.
+    // Clear any latch left from its last run first: _updateRide reads `done` before the
+    // act next draws, so a stale one would cut straight back out on frame one.
+    this.actObj.done = 0;
+    this.actDur = this.actObj.selfTimed ? Infinity
+      : (this.actKind === 'travel' ? 18 : 24) + Math.random() * 10;
     // NB: camZoom / orbitAmt are NOT hard-reset here — they ease toward the new act's
     // targets so the cross-fade is a smooth dissolve, not a pop.
     const h = this._actHist || (this._actHist = []);
@@ -844,10 +872,13 @@ export class Visualizer {
   _pickNextAct() {
     const acts = this.tour.acts; const cur = this.actIdx;
     const hist = this._actHist || (this._actHist = []);
-    // Narrative chain: the exterior wormhole naturally dives into its transit.
-    const follow = { wormhole: 'wormtransit' };
-    const nextId = follow[acts[cur].id];
-    if (nextId) { const fi = acts.findIndex((a) => a.id === nextId); if (fi >= 0 && fi !== cur && Math.random() < 0.72) return fi; }
+    // Narrative chains, [nextId, probability]: the exterior wormhole naturally dives into
+    // its transit, and orbiting the black hole naturally falls into it. The plunge is the
+    // rarer chain on purpose — it's a ~30 s act that owns the frame, so back-to-back with
+    // the Black Hole showpiece it's a minute on one object. Worth it, but not every time.
+    const follow = { wormhole: ['wormtransit', 0.72], blackhole: ['plunge', 0.5] };
+    const nx = follow[acts[cur].id];
+    if (nx) { const fi = acts.findIndex((a) => a.id === nx[0]); if (fi >= 0 && fi !== cur && Math.random() < nx[1]) return fi; }
     const e = Math.max(0, Math.min(1, this.rideIntensity * 1.7)); // smoothed song energy 0..1
     const curTravel = actKindOf(acts[cur].id) === 'travel';
     const weights = []; let sum = 0;
@@ -863,6 +894,13 @@ export class Visualizer {
       if (seen >= 0) w *= 1 - 0.85 / (hist.length - seen);  // damp recent repeats
       // Alternate travel ↔ destination so the ride has a "cruise then arrive" rhythm.
       if ((actKindOf(acts[i].id) === 'travel') !== curTravel) w *= 1.9;
+      // Premiere bias. A self-timed act is a long authored set-piece — the plunge runs
+      // ~27 s and owns the frame — and as one ball in an 11-way roulette it takes a
+      // median of THREE MINUTES to first come up, so most sessions never saw it at all.
+      // Weight it heavily until it has actually played, then let it fall back to normal
+      // rarity so it stays an event rather than a fixture. (×6 → first seen inside ~1
+      // minute typically, and inside two for ~80% of sessions even on a quiet track.)
+      if (acts[i].selfTimed && !this._seenActs.has(acts[i].id)) w *= 6;
       weights.push(w); sum += w;
     }
     if (sum <= 0) return (cur + 1) % acts.length;
@@ -886,7 +924,10 @@ export class Visualizer {
       if (this.rideRings.length < 12) this.rideRings.push({ z: RIDE.ZFOG, life: 1 });
       // Big drop once we've settled into a world → warp to a fresh act ON the beat
       // (musical structure, like a real cut), rate-limited so it can't strobe scenes.
-      if (this.actT > 11 && this.actBlend >= 1 && a.energy > 0.5 && now - (this._lastActWarp || -9999) > 9000) {
+      // …but never out of a self-timed act: at actT > 11 the plunge is seconds from the
+      // horizon, and the drop this would cut on is the very one the crossing fires on.
+      if (this.actT > 11 && this.actBlend >= 1 && a.energy > 0.5 && !this.actObj.selfTimed
+        && now - (this._lastActWarp || -9999) > 9000) {
         this._lastActWarp = now;
         this._nextAct(1, true, this._pickNextAct());
       }
@@ -942,16 +983,22 @@ export class Visualizer {
     // Beat rings (gentle, all acts).
     if (this.beatThisFrame && this.kick > 0.5 && this.rideRings.length < 12) this.rideRings.push({ z: RIDE.ZFOG, life: 1 });
 
-    // Act timeline (auto-advance once the cross-fade has settled).
+    // Act timeline (auto-advance once the cross-fade has settled). A self-timed act has
+    // actDur = Infinity and ends itself instead: it raises `done` on the frame its arc
+    // finishes — for the plunge, the frame the shadow has swallowed and everything is
+    // black, which is the one place a hard cut is invisible.
     this.actT += dt; this._tourTime += dt;
-    if (this.actBlend < 1) this.actBlend = Math.min(1, this.actBlend + dt / 3.4); // slow travel-in transition
-    if (this.actT > this.actDur && this.actBlend >= 1) {
+    // Slow travel-in transition — but a match cut hands over in place, so it dissolves fast.
+    if (this.actBlend < 1) this.actBlend = Math.min(1, this.actBlend + dt / (this.matchCut ? 0.8 : 3.4));
+    if ((this.actT > this.actDur || this.actObj.done) && this.actBlend >= 1) {
       // Auto-pick the tour by tempo (with a dwell so it doesn't thrash), else just
       // advance to the next act within the current tour.
       const want = this.autoTour && this._tourTime > 45 ? this._desiredTour() : this.tourIdx;
       if (want !== this.tourIdx) this._setTour(want, true);
       else if (this.tour.acts.length > 1) this._nextAct(1, true, this._pickNextAct());
-      else this.actT = 0; // single-act tour (Essence): just keep dwelling, no re-fade
+      // Single-act tour (Essence, Event Horizon): nowhere to cut to, so just keep
+      // dwelling — and clearing the latch is the cue the plunge falls again on.
+      else { this.actT = 0; this.actObj.done = 0; }
     }
     this.rideFlash *= 0.92;
   }
@@ -1006,13 +1053,18 @@ export class Visualizer {
     // you with real perspective — you travel down the tunnel until you arrive in it.
     // Then its scenic orbit camera takes over. (Only the act draws are transformed;
     // the dust/rings below stay in screen space.)
+    // On a match cut BOTH transforms are suppressed: the incoming act has aligned itself to
+    // the outgoing one's framing, so any push or dolly on top would pull them back apart.
+    // It is a straight A/B dissolve between two pictures of the same thing in the same place.
     if (prev && blend < 1) {
-      const ps = 1 + (1 - blend) * 0.22;
-      ctx.save(); ctx.translate(cx, cy); ctx.scale(ps, ps); ctx.translate(-cx, -cy);
+      const ps = this.matchCut ? 1 : 1 + (1 - blend) * 0.22;
+      if (ps !== 1) { ctx.save(); ctx.translate(cx, cy); ctx.scale(ps, ps); ctx.translate(-cx, -cy); }
       prev.draw(mkR(prev, 1 - blend));
-      ctx.restore();
+      if (ps !== 1) ctx.restore();
     }
-    if (blend < 1) {
+    if (blend < 1 && this.matchCut) {
+      cur.draw(mkR(cur, blend));
+    } else if (blend < 1) {
       const vp = project(0, 0, RIDE.ZF * 0.85);          // the tunnel's vanishing point
       const s = 1 / (10 - 9 * blend);                    // perspective growth 0.1 → 1
       const px = vp[0] + (cx - vp[0]) * blend;           // pivot eases from far centre → screen centre
@@ -1033,8 +1085,12 @@ export class Visualizer {
     // into the orbit — so it reads as a calm orbit of the showpiece, not a tunnel.
     // Earth is a planet in space, not a tunnel — kill the streaming dust/rings entirely
     // (they were bleeding specks + a glow blob over the oceans). Other objects keep a faint trail.
-    const dustFade = cur.id === 'earth' ? Math.max(0, 1 - this.orbitAmt * 2.2)
-      : (this.actKind === 'object' ? 1 - this.orbitAmt * 0.85 : 1);
+    // The plunge owns the whole frame: streaming dust and beat rings read as concentric
+    // wireframe over the lensed sky, and specks inside the shadow break the one thing a
+    // black hole has to get right. Kill them outright (as Earth does on arrival).
+    const dustFade = cur.id === 'plunge' ? 0
+      : cur.id === 'earth' ? Math.max(0, 1 - this.orbitAmt * 2.2)
+        : (this.actKind === 'object' ? 1 - this.orbitAmt * 0.85 : 1);
     ctx.globalCompositeOperation = 'lighter';
     for (let i = this.rideRings.length - 1; i >= 0; i--) {
       const rg = this.rideRings[i];

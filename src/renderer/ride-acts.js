@@ -67,6 +67,8 @@ function gates(R, cb) {
 }
 
 // ---- COSMOS: the physics-based space ride (techno / high-BPM) ----
+// NB: one more act — the Event Horizon plunge — is appended to this list further down,
+// where it is defined. Read the COSMOS tour as this array plus that.
 const COSMOS = [
   {
     // Deep space cruise — the connective "travelling" act: dense radial star streaks
@@ -475,6 +477,11 @@ const COSMOS = [
       // No beat reactivity — Gargantua just hangs there serenely as you ride past.
       const Rs = Math.min(W, H) * (0.15 + 0.01 * Math.sin(R.rideS * 0.03));
       const tilt = (R.bendX || 0) * 0.15; const thin = 0.16;
+      // Published for the match cut into the plunge (see `matchTo` there): where this
+      // shadow is and how big, as fractions of the screen rather than pixels, so the
+      // handover survives a resize and doesn't care what resolution either act ran at.
+      const sh = this._shadow || (this._shadow = { fr: 0, dx: 0, dy: 0 });
+      sh.fr = Rs / (Math.min(W, H) * 0.5); sh.dx = sx - R.cx; sh.dy = sy - R.cy;
       if (this._fd === undefined) this._fd = 0; this._fd += 0.004 + R.speed * 0.004; const fd = this._fd;
       // faint lensed starfield (stars near the shadow bend out to a ring)
       ctx.globalCompositeOperation = 'lighter';
@@ -1770,6 +1777,594 @@ const ESSENCE = [
   },
 ];
 
+// ---- EVENT HORIZON: the plunge into a supermassive black hole ----
+/**
+ * A fall into a Schwarzschild black hole, after NASA/Schnittman's 2024 Discover
+ * supercomputer visualisation (4.3e6 M☉, non-rotating — Sagittarius A*'s mass).
+ *
+ * The geometry is real rather than art-directed:
+ *  - `shadowRain` is the shadow's angular radius as seen by the INFALLING camera,
+ *    exact at every r including inside the horizon, and equal to acos(23/31) =
+ *    42.1034° exactly at the crossing;
+ *  - the disk's over-arc and under-arc come from `LENS`, a table of Schwarzschild
+ *    null geodesics (b/R_shadow against total sweep angle Γ), so the far side really
+ *    does bend over the top and the underside really does bend beneath;
+ *  - Doppler beaming uses Luminet's g-factor, which gives exactly √2 at the ISCO
+ *    seen edge-on.
+ *
+ * Two things ARE authored, deliberately: the descent SCHEDULE (a true free-fall from
+ * 60 r_s takes ~3 hours — Schnittman retimed his too, "which would make it realistic,
+ * but very difficult to watch") and the disk COLOUR ramp (a real 6–25 M disk runs
+ * 5,400–11,000 K, i.e. white; the orange is NASA's convention, and ours).
+ *
+ * After the crossing the field of view widens to pin the rim at 76% of the screen, so
+ * what you see is not the shadow growing but the whole outside universe squeezing into
+ * a closing ring — 12.8 s of proper time, then it shuts and the fall begins again.
+ */
+const B_CRIT = 3 * Math.sqrt(3) / 2;      // 2.598 r_s — critical impact parameter
+const B_CRIT_M = 3 * Math.sqrt(3);        // the same, in units of M
+const TH_HOR = Math.acos(23 / 31);        // 42.1034° — shadow radius AT the horizon
+const FOV0 = TH_HOR / 0.76;               // 55.399° — half-FOV floor (see fovOf)
+
+// Shadow angular radius for the infalling camera, measured from the direction of fall.
+// Exact, and correct on both sides of the horizon — there is no branch at r_s.
+function shadowRain(x) {
+  if (Math.abs(x - 1) < 1e-6) return TH_HOR;              // the general form is 0/0 at x=1
+  const u = 1 / x; const sq = Math.sqrt(u);
+  let pr = Math.sqrt(Math.max(0, 1 - B_CRIT * B_CRIT * u * u * (1 - u)));
+  if (x < 1.5) pr = -pr;                  // below the photon sphere the rim ray is INGOING
+  const c = (sq + pr) / (1 + sq * pr);
+  return Math.acos(c < -1 ? -1 : c > 1 ? 1 : c);
+}
+// Static-observer shadow — only ever used as the pile-up floor for lensed star pairs.
+function shadowStatic(x) {
+  const u = 1 / x; const s = Math.min(1, B_CRIT * u * Math.sqrt(Math.abs(1 - u)));
+  return x > 1.5 ? Math.asin(s) : Math.PI - Math.asin(s);
+}
+const vRain = (x) => Math.sqrt(1 / x);
+const aber = (th, v) => { const c = (Math.cos(th) + v) / (1 + v * Math.cos(th)); return Math.acos(c < -1 ? -1 : c > 1 ? 1 : c); };
+const blueshift = (th, v) => 1 / (1 - v * Math.cos(th));
+const fovOf = (thSh) => Math.max(FOV0, thSh / 0.76);
+
+// AUTHORED: keyframed descent, log-interpolated. Real free-fall would take hours.
+// The last key is 1.055, not 1, so it meets the hover branch of rNow exactly at
+// f = F_HOR_MIN (1 + 0.055·e^0). Ending at 1 makes the whole image — the rim, the disk,
+// the photon ring, every echo — pop back 2% for one frame at the act's climax.
+const R_KEYS = [[0, 60], [180, 34], [360, 18], [480, 12.5], [600, 5.5], [690, 2.6], [750, 1.42], [780, 1.055]];
+const F_HOR_MIN = 780;   // 13 s — the crossing arms here and waits for a kick
+const F_HOR_MAX = 960;   // 16 s — …but never waits longer than this
+const F_INT = 768;       // 12.8 s of proper time from horizon to singularity
+const F_DIE = 96;        // the shadow swallowing the frame
+const F_BORN = 60;       // fading back up, far away again
+
+function rOf(f) {
+  if (f <= 0) return R_KEYS[0][1];
+  for (let i = 1; i < R_KEYS.length; i++) {
+    const a = R_KEYS[i - 1]; const b = R_KEYS[i];
+    if (f <= b[0]) { const u = (f - a[0]) / (b[0] - a[0]); return Math.exp(Math.log(a[1]) + (Math.log(b[1]) - Math.log(a[1])) * u); }
+  }
+  return R_KEYS[R_KEYS.length - 1][1];
+}
+// Inverse of the descent, for the match cut: the frame at which our shadow covers `fr` of
+// screenR — i.e. the moment of the fall that already looks like the picture we're cutting
+// from. Bisect the (monotonically shrinking) angular size for r, then invert the schedule.
+// Runs once per handover, not per frame, so the loop is free.
+function fOfShadow(fr) {
+  // In units of screenR, to match how the handover publishes it: Rsh = screenR·thSh/fov.
+  const frac = (x) => { const t = shadowRain(x); return t / fovOf(t); };
+  if (!(fr > 0) || fr <= frac(R_KEYS[0][1])) return 0;      // smaller than our start: no skip
+  const rMin = R_KEYS[R_KEYS.length - 1][1];
+  if (fr >= frac(rMin)) return F_HOR_MIN;                   // bigger than we ever get: the brink
+  let lo = rMin; let hi = R_KEYS[0][1];
+  for (let i = 0; i < 40; i++) { const m = (lo + hi) / 2; if (frac(m) > fr) lo = m; else hi = m; }
+  const r = (lo + hi) / 2;
+  for (let i = 1; i < R_KEYS.length; i++) {
+    const a = R_KEYS[i - 1]; const b = R_KEYS[i];
+    if (r >= b[1]) { const u = (Math.log(r) - Math.log(a[1])) / (Math.log(b[1]) - Math.log(a[1])); return Math.round(a[0] + u * (b[0] - a[0])); }
+  }
+  return F_HOR_MIN;
+}
+
+function rNow(f, xf) {
+  // Pre-latch: descend on schedule, then HOVER at the brink waiting for the beat. The
+  // hover is diegetic — it IS the "frozen at the horizon" moment.
+  if (xf === 0) return f <= F_HOR_MIN ? rOf(f) : 1 + 0.055 * Math.exp(-(f - F_HOR_MIN) / 42);
+  // Interior: r = (1-g)^(2/3) is the exact rain free-fall solution, retimed to 12.8 s.
+  const g = Math.min(1, (f - xf) / F_INT);
+  return Math.max(0.004, Math.pow(1 - g, 2 / 3));
+}
+
+// b / R_shadow for a photon leaving the disk at radius ρ (in M) and sweeping through a
+// total angle Γ before reaching the camera. Rows: ρ. Columns: Γ = 0…420° step 15°.
+// Generated by integrating Schwarzschild null geodesics; each row's peak reproduces the
+// analytic b_e(ρ) = ρ/√(1−2M/ρ) to better than 0.6%.
+const LENS_RHO = [6, 7, 8, 10, 12, 14, 17, 20, 25];
+const LENS = [
+  [0.000, 0.300, 0.584, 0.840, 1.054, 1.220, 1.334, 1.397, 1.414, 1.396, 1.355, 1.302, 1.247, 1.197, 1.155, 1.120, 1.092, 1.071, 1.054, 1.042, 1.032, 1.024, 1.019, 1.014, 1.011, 1.008, 1.007, 1.005, 1.004],
+  [0.000, 0.350, 0.680, 0.976, 1.221, 1.407, 1.528, 1.586, 1.589, 1.548, 1.480, 1.400, 1.322, 1.252, 1.195, 1.149, 1.114, 1.086, 1.066, 1.050, 1.038, 1.029, 1.022, 1.017, 1.013, 1.010, 1.008, 1.006, 1.005],
+  [0.000, 0.399, 0.777, 1.112, 1.388, 1.593, 1.722, 1.775, 1.762, 1.698, 1.602, 1.494, 1.391, 1.302, 1.230, 1.174, 1.132, 1.100, 1.075, 1.057, 1.044, 1.033, 1.025, 1.019, 1.015, 1.011, 1.009, 1.007, 1.005],
+  [0.000, 0.499, 0.969, 1.384, 1.722, 1.966, 2.109, 2.152, 2.106, 1.992, 1.837, 1.671, 1.518, 1.390, 1.291, 1.216, 1.161, 1.120, 1.090, 1.068, 1.052, 1.039, 1.030, 1.023, 1.017, 1.013, 1.010, 1.008, 1.006],
+  [0.000, 0.599, 1.162, 1.656, 2.055, 2.338, 2.495, 2.527, 2.447, 2.281, 2.065, 1.838, 1.633, 1.467, 1.342, 1.250, 1.184, 1.136, 1.102, 1.076, 1.058, 1.044, 1.033, 1.025, 1.019, 1.015, 1.011, 1.009, 1.007],
+  [0.000, 0.698, 1.354, 1.928, 2.388, 2.710, 2.881, 2.901, 2.786, 2.566, 2.286, 1.996, 1.739, 1.535, 1.385, 1.278, 1.203, 1.149, 1.111, 1.083, 1.062, 1.047, 1.036, 1.027, 1.021, 1.016, 1.012, 1.009, 1.007],
+  [0.000, 0.848, 1.643, 2.337, 2.889, 3.268, 3.459, 3.461, 3.293, 2.991, 2.612, 2.223, 1.884, 1.624, 1.440, 1.313, 1.225, 1.164, 1.121, 1.090, 1.067, 1.051, 1.038, 1.029, 1.022, 1.017, 1.013, 1.010, 1.008],
+  [0.000, 0.997, 1.932, 2.745, 3.389, 3.826, 4.037, 4.021, 3.798, 3.411, 2.930, 2.439, 2.018, 1.702, 1.485, 1.340, 1.243, 1.176, 1.129, 1.095, 1.071, 1.054, 1.040, 1.031, 1.023, 1.018, 1.014, 1.010, 1.008],
+  [0.000, 1.246, 2.413, 3.426, 4.222, 4.756, 5.000, 4.953, 4.637, 4.107, 3.451, 2.783, 2.220, 1.814, 1.547, 1.376, 1.265, 1.190, 1.138, 1.102, 1.076, 1.057, 1.043, 1.032, 1.025, 1.019, 1.014, 1.011, 1.008],
+];
+/** Bilinear over the geodesic table; past 420° it decays onto the photon ring. */
+function lensLookup(rho, gDeg) {
+  let ri = 0; while (ri < LENS_RHO.length - 2 && LENS_RHO[ri + 1] < rho) ri++;
+  const ru = Math.max(0, Math.min(1, (rho - LENS_RHO[ri]) / (LENS_RHO[ri + 1] - LENS_RHO[ri])));
+  if (gDeg >= 420) { const K = 14.9 * (1 - 3.8 / rho); return 1 + K * Math.exp(-gDeg * Math.PI / 180); }
+  const gi = Math.min(27, Math.max(0, Math.floor(gDeg / 15))); const gu = gDeg / 15 - gi;
+  const a = LENS[ri][gi] + (LENS[ri][gi + 1] - LENS[ri][gi]) * gu;
+  const b = LENS[ri + 1][gi] + (LENS[ri + 1][gi + 1] - LENS[ri + 1][gi]) * gu;
+  return a + (b - a) * ru;
+}
+
+const NL = 64;                        // sky-map LUT resolution
+const NSTAR = 520;
+const NBK = 8;                        // blueshift bins the starfield is drawn in
+const NP = 120;                       // vertices per disk ring
+const NSEG = 48;                      // Doppler-coloured segments per ring
+// NASA's disk: the ISCO out to 25 M, sampled geometrically. Each pair of radii is filled
+// as one flat-coloured quad strip, so the sampling rate IS the shading resolution — too
+// few radii and the surface reads as contour bands on a map.
+const DISK_RHO = [6, 6.4, 6.83, 7.29, 7.78, 8.3, 8.86, 9.45, 10.09, 10.76, 11.49, 12.26,
+  13.08, 13.96, 14.9, 15.9, 16.96, 18.1, 19.32, 20.61, 22, 23.47, 25];
+
+const HORIZON = [
+  {
+    id: 'plunge', name: 'Plunge', hue: 30, bg: [3, 2, 6],
+    colors: [[255, 214, 150], [255, 150, 90], [190, 215, 255]],
+    // Self-timed: a fixed ~27–30 s arc on this act's OWN frame clock (fall, hover at the
+    // brink, 12.8 s interior, the ring shutting). The ride's seconds-based act timeline
+    // would cut that mid-fall — and at a different point on every machine, since the arc
+    // is counted in frames and the timeline in seconds — so it stands down for us
+    // (actDur = Infinity) and cuts on `done` instead. See Visualizer._updateRide.
+    selfTimed: true, done: 0,
+    // Match cut. The Black Hole showpiece and this act are the SAME object, so the ride's
+    // usual fly-out-of-one-world-into-the-next transition shows two black holes at once —
+    // and 77× apart in size, since that dolly starts the incoming act at 1/10 scale at the
+    // vanishing point while we begin 60 r_s away. Worse, the story runs backwards: you are
+    // orbiting it, then you are suddenly much further from it, then you fall.
+    // So when we are entered FROM that act we don't start the fall at the beginning — we
+    // start it at the radius whose shadow is already exactly the size and in exactly the
+    // place its shadow was, and take over in place. The hole never moves; it just starts
+    // rushing at you. (The ride suppresses the dolly and shortens the dissolve to match —
+    // see `matchCut` in Visualizer._nextAct.)
+    matchFrom: 'blackhole',
+    _offX: 0, _offY: 0,   // read on the first drawn frame, before the reset block sets them
+    matchTo(from) {
+      const sh = from._shadow;
+      if (!sh || !(sh.fr > 0)) return false;
+      this._enterF = fOfShadow(sh.fr);
+      this._offX0 = sh.dx; this._offY0 = sh.dy;
+      return true;
+    },
+    draw(R) {
+      const ctx = R.ctx; const W = R.W; const H = R.H; const A = R.alpha;
+      const k = R.kick || 0;
+      const screenR = Math.min(W, H) * 0.5;
+
+      if (!this._built) {
+        this._built = 1;
+        // Stars carry DIRECTION only (angle from the fall axis + azimuth), never pixels,
+        // so the sky doesn't desync on resize. Uniform on the sphere: cos β uniform.
+        this._star = new Float32Array(3 * NSTAR);
+        const TAU = 0.9;  // tilt of the galactic band against the fall axis
+        const ct = Math.cos(TAU); const st = Math.sin(TAU);
+        for (let i = 0; i < NSTAR; i++) {
+          let dx; let dy; let dz;
+          if (hash(i, 5.41) < 0.36) {
+            // A Milky Way band. Structure matters: it's what makes the lensed second
+            // image legible as a *copy* of the sky rather than just more stars.
+            const ph = hash(i, 7.13) * 6.2832; const off = (hash(i, 9.07) - 0.5) * 0.30;
+            dx = Math.cos(ph);
+            dy = Math.sin(ph) * ct + off * st;
+            dz = -Math.sin(ph) * st + off * ct;
+          } else {
+            const b2 = Math.acos(1 - 2 * hash(i, 0.31)); const az = hash(i, 1.77) * 6.2832;
+            dx = Math.sin(b2) * Math.cos(az); dy = Math.sin(b2) * Math.sin(az); dz = Math.cos(b2);
+          }
+          const n = Math.hypot(dx, dy, dz) || 1;
+          const br = hash(i, 3.19);
+          this._star[3 * i] = Math.acos(Math.max(-1, Math.min(1, dz / n)));   // from the fall axis
+          this._star[3 * i + 1] = Math.atan2(dy, dx);
+          this._star[3 * i + 2] = 0.25 + 0.75 * br * br;
+        }
+        this._P = new Float32Array(NL + 1);       // primary image angle
+        this._S = new Float32Array(NL + 1);       // secondary (inverted) image angle
+        this._G = new Float32Array(NL + 1);       // magnification
+        this._ring = [];
+        for (let i = 0; i < DISK_RHO.length * 2; i++) this._ring.push(new Float32Array(2 * NP));
+        // Scratch for the binned starfield draw — written in place, never reallocated.
+        this._bx = new Float32Array(NBK * NSTAR); this._by = new Float32Array(NBK * NSTAR);
+        this._bs = new Float32Array(NBK * NSTAR); this._ba = new Float32Array(NBK * NSTAR);
+        this._bn = new Int32Array(NBK);
+        // Per-segment Doppler colours + g-factors, baked with the ring vertices.
+        this._rcol = []; this._rgd = [];
+        for (let i = 0; i < DISK_RHO.length * 2; i++) { this._rcol.push(new Array(NSEG).fill('#000')); this._rgd.push(new Float32Array(NSEG)); }
+        this._echo = [];
+      }
+
+      // R carries no act progress and act objects are module singletons that nothing
+      // ever resets, so detect re-entry from a gap in the global frame counter.
+      if (this._pt === undefined || R.t - this._pt > 2) {
+        // Consume whatever `matchTo` staged for THIS entry, then clear it, so an ordinary
+        // entry that never went through a match cut always starts the fall from the top.
+        this._f = this._enterF | 0; this._enterF = 0;
+        this._offX = this._offX0 || 0; this._offY = this._offY0 || 0;
+        this._offX0 = 0; this._offY0 = 0;
+        this._xf = 0; this._flash = 0; this._spin = 0;
+        this._incBaked = -9; this._echo.length = 0;
+        this._ended = 0; this.done = 0;
+      }
+      // Every accumulator is gated on the engine's own frame counter, so a second draw
+      // within one frame renders the same instant rather than stepping the clock twice.
+      const fresh = this._pt !== R.t;
+      this._pt = R.t;
+      if (fresh) this._f++;
+      // Centre is declared HERE, below the reset — that block is what installs this entry's
+      // match-cut offset, so reading it any earlier would draw the first frame un-offset and
+      // pop into place on the second. Non-zero only on a match cut; eased away just after,
+      // over ~2 s, as the fall — straight in, and so dead-centre by definition — centres it.
+      const cx = R.cx + this._offX; const cy = R.cy + this._offY;
+      if (fresh && (this._offX || this._offY)) { this._offX *= 0.985; this._offY *= 0.985; }
+
+      // ---- the end: the ring has shut, the frame is black, we fall again from far away ----
+      // `done` is a latch the RIDE clears, and that is the whole handshake. In a multi-act
+      // tour it cuts on the cue and leaves the latch set, so we hold this dead frame under
+      // the 3.4 s cross-fade — falling again now would dissolve a bright, far-away disc
+      // over the incoming act. (Re-entry resets us via the frame-gap check above.) In a
+      // single-act tour there is nowhere to cut to, so the ride clears the latch instead,
+      // and a cleared latch is exactly what starts the next fall.
+      if (this._xf && this._f - this._xf >= F_INT + F_DIE) {
+        if (!this._ended) { this._ended = 1; this.done = 1; }
+        if (this.done) this._f = this._xf + F_INT + F_DIE;   // frozen, fully swallowed
+        else { this._ended = 0; this._f = 1; this._xf = 0; this._flash = 0; this._echo.length = 0; }
+      }
+      const f = this._f; const xf = this._xf;
+
+      // The crossing snaps to the music like a cut: armed on schedule, fired by the first
+      // strong kick, with a hard deadline so silence can never stall the story.
+      if (xf === 0 && f >= F_HOR_MIN && ((R.beat && k > 0.62) || f >= F_HOR_MAX)) {
+        this._xf = f; this._flash = 1;
+      }
+      if (fresh) this._flash *= 0.9;
+
+      const inter = this._xf ? f - this._xf : 0;
+      const dieK = this._xf ? Math.max(0, Math.min(1, (inter - F_INT) / F_DIE)) : 0;
+      const L = Math.min(1, f / F_BORN) * (1 - dieK) * A;   // master brightness
+      if (L <= 0.002) { ctx.globalCompositeOperation = 'source-over'; return; }
+
+      const x = rNow(f, this._xf);
+      const thSh = shadowRain(x); const fov = fovOf(thSh); const v = vRain(x);
+      // The shadow swallows the frame as the ring shuts — then we begin again.
+      const Rsh = screenR * (thSh / fov) * (1 + dieK * dieK * 2.4);
+      const Dr = blueshift(thSh, Math.min(0.999, v));       // rim blueshift
+
+      // Wrap on an exact multiple of 2π — a rounded constant leaves a phase residual and
+      // the sky and the Doppler band visibly jump on the wrap.
+      if (fresh) { this._spin += 0.006 + R.speed * 0.010; if (this._spin > 6.2832 * 1000) this._spin -= 6.2832 * 1000; }
+      const spin = this._spin;
+
+      // ---- per-frame sky map: true angle from the fall axis -> apparent angle ----
+      // Radial only: Schwarzschild lensing changes an image's RADIUS, never its azimuth.
+      const P = this._P; const S = this._S; const G = this._G;
+      const thS = shadowStatic(x); const thE = Math.sqrt(2 / x);
+      const thEr = Math.max(thE, thS * 1.06);
+      // Method A (static point lens + aberration) degenerates as thS -> 180° near the
+      // horizon; method B (squeeze about the rain rim) is exact at the rim and valid
+      // inside. Blend A -> B over r = 3.0 .. 1.6.
+      const wA = Math.max(0, Math.min(1, (x - 1.6) / 1.4));
+      for (let i = 0; i <= NL; i++) {
+        const beta = Math.PI * i / NL;
+        const sq = thSh + (Math.PI / 2 - thSh) * Math.pow(beta / Math.PI, 0.65);
+        let p = sq; let s = thSh + (sq - thSh) * 0.35;
+        if (wA > 0) {
+          const q = Math.sqrt(beta * beta + 4 * thEr * thEr);
+          const tm = Math.abs((beta - q) / 2);
+          const tmC = thS + (thEr - thS) * Math.exp(thEr * (1 - thEr / Math.max(1e-4, tm)));
+          p = wA * aber((beta + q) / 2, v) + (1 - wA) * p;
+          s = wA * aber(Math.max(tmC, thS * 1.0005), v) + (1 - wA) * s;
+        }
+        P[i] = p; S[i] = s;
+        const u = beta / thEr;
+        G[i] = u > 1e-6 ? (u * u + 2) / (u * Math.sqrt(u * u + 4)) : 8;
+      }
+      const pxOf = (th) => screenR * th / fov;
+      // An annulus needs the inner circle started with an explicit moveTo — otherwise the
+      // path draws a connecting line from the outer arc's end, which shows as a seam
+      // running out from the centre once the radii get large.
+      const annulus = (ro, ri) => {
+        ctx.beginPath();
+        ctx.arc(cx, cy, ro, 0, 6.2832); ctx.closePath();
+        ctx.moveTo(cx + ri, cy);
+        ctx.arc(cx, cy, ri, 0, 6.2832, true); ctx.closePath();
+        ctx.fill();
+      };
+
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+
+      // ---- 1/2. the lensed sky: every star twice, primary and inverted secondary ----
+      // Stars are binned by blueshift and drawn bin-by-bin, with per-star alpha carried
+      // on globalAlpha. A fillStyle string per star is ~1000 allocations a frame, which
+      // shows up as periodic GC hitches (measured: 13 frames >8 ms over a 28 s cycle).
+      const twk = 0.5 + 0.5 * (R.treble || 0);
+      const star = this._star;
+      const bx = this._bx; const by = this._by; const bs = this._bs; const ba = this._ba; const bn = this._bn;
+      for (let pass = 0; pass < 2; pass++) {
+        for (let b = 0; b < NBK; b++) bn[b] = 0;
+        for (let i = 0; i < NSTAR; i++) {
+          const beta = star[3 * i]; const az = star[3 * i + 1] + spin * 0.03;
+          const g = beta * (NL / Math.PI); const gi = Math.min(NL - 1, g | 0); const gu = g - gi;
+          const th = pass === 0 ? P[gi] + (P[gi + 1] - P[gi]) * gu : S[gi] + (S[gi + 1] - S[gi]) * gu;
+          const rp = pxOf(th);
+          // 3.0, not 2.2: on a match cut the centre starts offset by up to ~9% of the width,
+          // and at 2.2 (= 1.1×min(W,H)) the far corner falls outside the culling radius and
+          // opens a visible circular void of missing stars in it.
+          if (rp > screenR * 3.0 || rp < Rsh * 0.98) continue;
+          const a2 = pass === 0 ? az : az + Math.PI;      // the second image is inverted
+          const px = cx + Math.cos(a2) * rp; const py = cy + Math.sin(a2) * rp;
+          if (px < -2 || px > W + 2 || py < -2 || py > H + 2) continue;
+          const mag = Math.min(3.2, G[gi]);
+          const tw = 0.72 + 0.28 * Math.sin(R.t * 0.05 + i * 1.7) * twk;
+          // Falling into the light blueshifts it: the sky whitens, then goes blue-hot.
+          const D = blueshift(th, Math.min(0.999, v));
+          // Clamp the shape term BEFORE the master brightness, or the brightest stars
+          // sit at the ceiling and refuse to cross-fade with the rest of the act.
+          const al = Math.min(0.95, star[3 * i + 2] * (pass === 0 ? 0.5 : 0.17) * mag * tw * Math.min(2.4, D)) * L;
+          if (al < 0.006) continue;
+          const b = Math.max(0, Math.min(NBK - 1, Math.round(Math.log2(Math.max(1, D)) * 2)));
+          const o = b * NSTAR + bn[b]++;
+          bx[o] = px; by[o] = py; bs[o] = pass === 0 ? (mag > 1.6 ? 1.8 : 1.2) : 1;
+          ba[o] = al;
+        }
+        for (let b = 0; b < NBK; b++) {
+          if (!bn[b]) continue;
+          const D = Math.pow(2, b / 2);                   // the bin's representative shift
+          ctx.fillStyle = `hsla(${Math.max(196, 230 - 26 * (b / 2)).toFixed(0)},${(24 + 44 * Math.min(1, (D - 1) * 0.6)).toFixed(0)}%,${(88 + 8 * Math.min(1, D - 1)).toFixed(0)}%,1)`;
+          for (let j = 0; j < bn[b]; j++) {
+            const o = b * NSTAR + j;
+            ctx.globalAlpha = ba[o];
+            ctx.fillRect(bx[o], by[o], bs[o], bs[o]);
+          }
+        }
+      }
+      ctx.globalAlpha = 1;
+
+      // ---- the accretion disk ----
+      // Inclination sweeps toward edge-on as we spiral in, so the Luminet arcs open up.
+      const inc = 1.29 + 0.21 * Math.min(1, f / 700);
+      // Bake one radius's lensed outline, plus the Doppler colours of the band inside it.
+      // Both depend only on (ρ, φ, inclination), never on the frame's audio or on Rsh —
+      // the shadow's growth is a pure scale of these vertices.
+      // Segment boundaries are rounded to whole vertices, so NSEG need not divide NP.
+      // (A fractional stride indexes the vertex array at .5 offsets, reads undefined and
+      // paints NaN geometry — the disk shreds into a bowtie.)
+      const segLo = (s) => Math.round(s * NP / NSEG);
+      const bake = (d, withColour) => {
+        const si = Math.sin(inc); const ci = Math.cos(inc);
+        const rho = DISK_RHO[d];
+        for (let order = 0; order < 2; order++) {
+          const out = this._ring[d * 2 + order];
+          for (let p2 = 0; p2 < NP; p2++) {
+            const phi = p2 / NP * 6.2832;
+            // Total sweep from the emitter to us — this is what bends the far side over.
+            const Gam = Math.acos(Math.max(-1, Math.min(1, si * Math.cos(phi))));
+            const b = lensLookup(rho, (order === 0 ? Gam : 6.2832 - Gam) * 180 / Math.PI);
+            let nx = Math.sin(phi); let ny = -ci * Math.cos(phi);
+            const Ln = Math.hypot(nx, ny) || 1e-9; nx /= Ln; ny /= Ln;
+            const s2 = order === 1 ? -1 : 1;    // the second image lands on the far side
+            out[2 * p2] = s2 * b * nx; out[2 * p2 + 1] = -s2 * b * ny;
+          }
+        }
+        // Colours are baked once per visit, not per refresh: the inclination only sweeps
+        // 1.29 → 1.50, over which sin(inc) moves 4%, so the Doppler tint is effectively
+        // static — while rebuilding it every frame is ~96 string allocations that show up
+        // as periodic GC hitches. The vertices, which visibly open up, keep refreshing.
+        if (!withColour || d >= DISK_RHO.length - 1) return;
+        const rhoB = (DISK_RHO[d] + DISK_RHO[d + 1]) * 0.5;
+        // AUTHORED colour: physical T here is 5,400–11,000 K (all white). ρ^-1.4 puts
+        // NASA's orange rim inside 25 M.
+        const cI = Math.pow(rhoB / 6, -1.4);
+        const hue = 13 + 36 * cI; const lig = 42 + 34 * cI;
+        for (let order = 0; order < 2; order++) {
+          const p0 = this._ring[d * 2 + order];
+          const col = this._rcol[d * 2 + order]; const gds = this._rgd[d * 2 + order];
+          for (let s3 = 0; s3 < NSEG; s3++) {
+            const mi = ((segLo(s3) + segLo(s3 + 1)) >> 1) % NP;
+            const phi = mi / NP * 6.2832;
+            const bM = Math.hypot(p0[2 * mi], p0[2 * mi + 1]) * B_CRIT_M;
+            // Luminet's g-factor — exactly √2 at the ISCO edge-on, the correctness check.
+            const dir = order === 1 ? 1 : -1;
+            const gD = Math.sqrt(Math.max(0.01, 1 - 3 / rhoB)) / Math.max(0.12, 1 + dir * Math.pow(rhoB, -1.5) * bM * Math.sin(inc) * Math.sin(phi));
+            gds[s3] = gD;
+            col[s3] = `hsla(${(hue + 15 * Math.min(1, gD - 0.6)).toFixed(0)},94%,${Math.min(96, lig + 28 * (gD - 1)).toFixed(0)}%,1)`;
+          }
+        }
+      };
+      if (this._incBaked < -1) {
+        for (let d = 0; d < DISK_RHO.length; d++) bake(d, true);   // first frame of a visit
+        this._incBaked = inc; this._bakeI = 0;
+      } else if (fresh) {
+        // Amortised: one radius per frame. Baking all 23 at once costs a ~10 ms spike
+        // every ~50 frames — a visible hitch. The inclination moves 0.0003 rad/frame, so
+        // a full sweep finishes long before the geometry visibly changes.
+        this._bakeI = (this._bakeI + 1) % DISK_RHO.length;
+        bake(this._bakeI);
+      }
+
+      // Shakura–Sunyaev with the zero-torque inner boundary: T peaks at (49/36)ρ_in, not
+      // at the edge, which gives the dark lip inside the ISCO for free.
+      const Tprof = (rho) => Math.pow(rho, -0.75) * Math.pow(Math.max(0, 1 - Math.sqrt(6 / rho)), 0.25);
+      const Tmax = Tprof(6 * 49 / 36);
+      const rhoCam = 2 * x;                       // camera radius in M
+      // Where material we've passed piles up. Aberration alone sends it to angle 0 as
+      // v -> 1, but straight ahead is inside the shadow — it can only pile onto the rim.
+      const bandTh = Math.max(thSh * 1.04, aber(Math.PI / 2, Math.min(0.98, v)));
+      const eGain = (0.7 + 0.5 * (R.energy || 0)) * (1 + 0.35 * k);
+
+      // The disk is a SURFACE, so each pair of adjacent radii is filled as a quad strip
+      // rather than stroked — strokes alone read as contour lines on a map.
+      const drawDisk = (order) => {
+        for (let d = 0; d < DISK_RHO.length - 1; d++) {
+          const r0 = DISK_RHO[d]; const r1 = DISK_RHO[d + 1];
+          if (r0 >= rhoCam) continue;                 // we're inside it — see the band below
+          // The secondary image piles up against the photon ring, so its outer reaches
+          // add bulk without detail — keep it to the inner disk, where it's actually bright.
+          if (order === 1 && r0 > 14) continue;
+          const vis = Math.max(0, Math.min(1, (rhoCam - r0) / (r1 - r0)));
+          // Feather the outer edge, or the disk ends on a razor-hard silhouette and reads
+          // as flat vector art. (The inner lip needs no help — Tprof's zero-torque term
+          // already takes it to zero at the ISCO, which is the physical dark lip.)
+          const edge = Math.min(1, (DISK_RHO.length - 2 - d) / 3.5);
+          const rho = (r0 + r1) * 0.5;
+          const bright = (Tprof(rho) / Tmax) * eGain * (rho < 8 ? 1 + 0.30 * (R.bass || 0) : 1);
+          const p0 = this._ring[d * 2 + order]; const p1 = this._ring[(d + 1) * 2 + order];
+          const col = this._rcol[d * 2 + order]; const gds = this._rgd[d * 2 + order];
+          for (let s3 = 0; s3 < NSEG; s3++) {
+            const i0 = segLo(s3); const i1 = segLo(s3 + 1);
+            const phi = (((i0 + i1) >> 1) % NP) / NP * 6.2832;
+            const gD = gds[s3];
+            // Physical beaming is g^4 — 81:1 at the ISCO, which drives the receding limb
+            // to pure black. g^2.5 keeps the dim side alive and the asymmetry obvious.
+            const beam = Math.pow(gD, 2.5);
+            const turb = 1 + 0.16 * Math.sin(phi * 3 + spin * 2.2 + rho) * (0.10 + 0.16 * (R.mid || 0));
+            const al = Math.min(0.5, (1 - Math.exp(-1.5 * beam * bright)) * (order === 1 ? 0.20 : 0.72) * turb * vis * edge) * L;
+            if (al < 0.005) continue;
+            ctx.fillStyle = col[s3];
+            ctx.globalAlpha = al;
+            ctx.beginPath();
+            for (let q = i0; q <= i1; q++) { const j = q % NP; ctx.lineTo(cx + p0[2 * j] * Rsh, cy + p0[2 * j + 1] * Rsh); }
+            for (let q = i1; q >= i0; q--) { const j = q % NP; ctx.lineTo(cx + p1[2 * j] * Rsh, cy + p1[2 * j + 1] * Rsh); }
+            ctx.closePath(); ctx.fill();
+          }
+        }
+        ctx.globalAlpha = 1;
+      };
+
+      // Material we have already fallen inside stops being a ring around the hole and
+      // becomes a band across the sky, squeezed forward by aberration. All of it is one
+      // band — drawn as separate rings it reads as concentric wireframe.
+      const drawBand = () => {
+        if (rhoCam >= DISK_RHO[DISK_RHO.length - 1]) return;
+        const rp = pxOf(bandTh);
+        const inner = Math.max(Rsh * 1.01, rp * 0.72);
+        const outer = Math.max(inner + 2, Math.min(rp * 1.55, screenR * 1.4));
+        const amt = Math.max(0, Math.min(1, (DISK_RHO[DISK_RHO.length - 1] - rhoCam) / 12));
+        // One gradient gives the radial falloff; per-wedge globalAlpha carries the Doppler
+        // asymmetry. Flat-filled wedges read as a colour wheel, which is the giveaway.
+        const gr = ctx.createRadialGradient(cx, cy, inner, cx, cy, outer);
+        gr.addColorStop(0, 'hsla(32,94%,74%,0)');
+        gr.addColorStop(0.24, 'hsla(28,94%,66%,1)');
+        gr.addColorStop(1, 'hsla(18,92%,50%,0)');
+        ctx.fillStyle = gr;
+        const NB = 64;
+        for (let s3 = 0; s3 < NB; s3++) {
+          // Exact adjacency, no overlap: in 'lighter' a shared edge drawn twice sums to
+          // double coverage and the seams show up as bright radial spokes.
+          const a0 = s3 / NB * 6.2832 + spin * 0.35; const a1 = a0 + 6.2832 / NB;
+          const gD = 1 / (1 - 0.44 * Math.min(0.95, v) * Math.sin(a0 + 1.2));
+          const al = Math.min(0.42, 0.17 * amt * eGain * Math.pow(gD, 2.5)) * L;
+          if (al < 0.005) continue;
+          ctx.globalAlpha = al;
+          ctx.beginPath();
+          ctx.arc(cx, cy, outer, a0, a1); ctx.arc(cx, cy, inner, a1, a0, true);
+          ctx.closePath(); ctx.fill();
+        }
+        ctx.globalAlpha = 1;
+      };
+
+      // ---- 4. material we're already inside, then the disk's UNDERSIDE from behind ----
+      drawBand();
+      drawDisk(1);
+
+      // ---- 5. the shadow. source-over, so it punches through the additive stack ----
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.fillStyle = `rgba(0,0,0,${(0.99 * A).toFixed(3)})`;
+      ctx.beginPath(); ctx.arc(cx, cy, Rsh, 0, 6.2832); ctx.fill();
+      ctx.globalCompositeOperation = 'lighter';
+
+      // ---- 6. the photon ring: an infinite stack of ever-thinner images ----
+      // A continuous gradient rather than separate hoops: three discrete strokes leave
+      // unlit gaps between them, which read as concentric rings with a dark notch against
+      // the shadow instead of light piling up on the rim.
+      const pr0 = 0.42 * (1 + 0.35 * k) * L;
+      const phOut = Rsh + Math.max(2, Math.min(Rsh * 0.26, screenR * 0.10));
+      const pg = ctx.createRadialGradient(cx, cy, Rsh * 0.995, cx, cy, phOut);
+      const phHue = 44 - 18 * Math.min(1, (Dr - 1) * 0.5);
+      pg.addColorStop(0, `hsla(${phHue.toFixed(0)},96%,97%,${(pr0 * 0.9).toFixed(3)})`);
+      pg.addColorStop(0.12, `hsla(${phHue.toFixed(0)},95%,92%,${(pr0 * 0.62).toFixed(3)})`);
+      pg.addColorStop(0.42, `hsla(${(phHue - 4).toFixed(0)},92%,${(78 + 14 * Math.min(1, Dr - 1)).toFixed(0)}%,${(pr0 * 0.18).toFixed(3)})`);
+      pg.addColorStop(1, `hsla(${(phHue - 8).toFixed(0)},90%,70%,0)`);
+      ctx.fillStyle = pg;
+      annulus(phOut, Rsh * 0.995);
+      // …and one hairline on top for the sharp accumulation edge itself.
+      ctx.strokeStyle = `hsla(50,98%,98%,${(pr0 * 0.55 * (0.5 + 0.5 * (R.treble || 0))).toFixed(3)})`;
+      ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(cx, cy, Rsh * 1.004, 0, 6.2832); ctx.stroke();
+
+      // ---- 7. the disk's near half, and its far half arcing OVER the shadow ----
+      drawDisk(0);
+
+      // ---- 8. the blueshift rim: infalling light piling up ahead of you ----
+      if (Dr > 1.05) {
+        // Capped against the screen: once the rim fills 76% of the frame, 2.2·Rsh is a
+        // near-full-screen gradient, and a full-screen gradient costs ~19× a flat fill.
+        const rimOut = Math.min(Rsh * 2.2, screenR * 1.45);
+        const g2 = ctx.createRadialGradient(cx, cy, Rsh, cx, cy, rimOut);
+        const bh = Math.max(186, 234 - 60 * Math.log2(Dr));
+        const ba = Math.min(0.34, 0.05 * (Dr - 1)) * (1 + 0.35 * k) * L;
+        g2.addColorStop(0, `hsla(${bh.toFixed(0)},92%,${(72 + 16 * Math.min(1, Dr / 6)).toFixed(0)}%,${ba.toFixed(3)})`);
+        g2.addColorStop(1, `hsla(${bh.toFixed(0)},92%,64%,0)`);
+        ctx.fillStyle = g2;
+        annulus(rimOut, Rsh);
+      }
+
+      // ---- 9. "frozen stars" — what a distant observer sees of you, forever ----
+      // Your image sticks at the rim, reddens without bound, and never finishes falling.
+      // They ride the rim outward, then lock in place the instant the horizon is crossed.
+      if (f > 600 && f % 18 === 0 && this._echo.length < 14) {
+        this._echo.push({ a0: spin * 0.7 + f * 0.011, born: f, w: 0.45 + 0.55 * (R.energy || 0) });
+      }
+      for (let i = 0; i < this._echo.length; i++) {
+        const e = this._echo[i]; const age = f - e.born; const ag = Math.min(1, age / 260);
+        const al = e.w * 0.42 / (1 + age / 90) * L;
+        if (al < 0.006) continue;
+        // Redshift the LONG way round the wheel — 205° → 378°, i.e. blue → indigo →
+        // magenta → red. Lerping straight down to 18° passes through cyan and green,
+        // which is both off-palette and the opposite of what redshifting looks like.
+        ctx.strokeStyle = `hsla(${((205 + 173 * ag) % 360).toFixed(0)},85%,${(72 - 26 * ag).toFixed(0)}%,${al.toFixed(3)})`;
+        ctx.lineCap = 'round';
+        ctx.lineWidth = Math.max(1, Rsh * 0.022);
+        ctx.beginPath(); ctx.arc(cx, cy, Rsh * 1.012, e.a0, e.a0 + 0.34); ctx.stroke();
+      }
+
+      // ---- 10. the crossing. A bloom on the rim, never a full-frame white ----
+      if (this._flash > 0.02) {
+        const fl = this._flash;
+        const g3 = ctx.createRadialGradient(cx, cy, Rsh * 0.9, cx, cy, Rsh * 1.9);
+        g3.addColorStop(0, `hsla(202,96%,92%,${(0.42 * fl * L).toFixed(3)})`);
+        g3.addColorStop(0.5, `hsla(210,94%,80%,${(0.16 * fl * L).toFixed(3)})`);
+        g3.addColorStop(1, 'hsla(214,92%,70%,0)');
+        ctx.fillStyle = g3;
+        annulus(Rsh * 1.9, Rsh * 0.94);
+      }
+
+      ctx.restore();
+      ctx.globalCompositeOperation = 'source-over';
+    },
+  },
+];
+
+// The plunge is a Cosmos act too — the tour's deep end, and where its Black Hole act
+// leads (see the narrative chain in Visualizer._pickNextAct). It is appended here rather
+// than listed in COSMOS above only because it is defined down here, after the geodesic
+// tables it needs. Both tours share the one act object, which is what we want: it keeps a
+// single frame clock, and only ever one of them is playing.
+COSMOS.push(HORIZON[0]);
+
 /**
  * Tours — themed journeys for different genres. `bpm` is the tempo band each suits;
  * the ride auto-selects a tour from the detected BPM (Cosmos = techno / high BPM,
@@ -1782,6 +2377,10 @@ export const TOURS = [
   { id: 'neon', name: 'Neon Drive', genre: 'House · synthwave', bpm: 114, acts: NEON },
   { id: 'wilds', name: 'Wilds', genre: 'Chill · acoustic', bpm: 84, acts: WILDS },
   { id: 'essence', name: 'Essence', genre: 'Latent space · a self-portrait', bpm: 60, acts: ESSENCE },
+  // A single-act tour, so the ride never cuts away mid-fall — the act owns its own
+  // clock and loops. bpm 50 is below the tempo detector's octave-folded floor, so this
+  // one is only ever reached deliberately, from the picker or ↑/↓.
+  { id: 'horizon', name: 'Event Horizon', genre: 'The plunge · 12.8 seconds', bpm: 50, acts: HORIZON },
 ];
 
 export const RIDE_ACTS = COSMOS; // back-compat: the default tour's acts
